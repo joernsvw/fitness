@@ -27,12 +27,20 @@ npm test             # Tests für Sportart-Zuordnung, Merge-Logik, Statistik
 Repo → **Settings → Pages** → Source „Deploy from a branch", Branch `main`, Ordner `/ (root)`.
 Die App läuft dann unter `https://joernsvw.github.io/fitness/`.
 
-### 3. Strava, WHOOP, Claude, Google (spätere Etappen)
-Die Schritte stehen hier, sobald die jeweilige Etappe gebaut ist. Secrets werden immer so gesetzt:
-```bash
-npx supabase secrets set NAME=wert --project-ref <projekt-ref>
-```
-oder im Dashboard unter **Edge Functions → Secrets**.
+### 3. Strava und WHOOP (Etappe 2)
+1. **Strava-API-App** auf [strava.com/settings/api](https://www.strava.com/settings/api): Kategorie „Training", Website `https://joernsvw.github.io/fitness/`, **Authorization Callback Domain** `gipkeigytjuoodhjcuyr.supabase.co`.
+2. **WHOOP-App** im [WHOOP Developer Dashboard](https://developer-dashboard.whoop.com): Redirect-URL `https://gipkeigytjuoodhjcuyr.supabase.co/functions/v1/whoop-auth`, Scopes `read:workout read:recovery read:sleep read:cycles read:profile offline`, Webhook-URL `https://gipkeigytjuoodhjcuyr.supabase.co/functions/v1/whoop-webhook` (Model Version v2).
+3. **Supabase-Access-Token** unter [Account → Access Tokens](https://supabase.com/dashboard/account/tokens) erzeugen.
+4. **GitHub-Secrets** (Repo → Settings → Secrets and variables → Actions): `SUPABASE_ACCESS_TOKEN`, `APP_SECRET` (beliebige lange Zufallszeichenkette), `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `WHOOP_CLIENT_ID`, `WHOOP_CLIENT_SECRET`.
+5. Workflow **Edge Functions deployen** läuft bei jedem Push auf `main` (oder manuell). Er überträgt die Secrets nach Supabase und deployt die Funktionen.
+6. In der App unter **Mehr → Verbindungen** Strava und WHOOP verbinden. Der erste Import holt alles ab 1.1. des Vorjahres; das Strava-Webhook-Abo wird automatisch angelegt.
+
+Der Workflow **Nächtlicher Abgleich** holt jede Nacht die letzten 7 Tage nach und hält das Gratis-Projekt aktiv.
+
+**Strava-Basis-URL:** Ab 04.01.2027 nutzen die Funktionen `https://api-v3.strava.com` und fallen bei Problemen auf `https://www.strava.com/api/v3` zurück (läuft am 01.06.2027 aus). Mit dem Secret `STRAVA_API_BASE` lässt sich die URL fest einstellen.
+
+### 4. Claude, Google (spätere Etappen)
+Secrets kommen ebenfalls als GitHub-Secrets dazu und werden beim Deploy übertragen.
 
 ## Aufbau
 
@@ -45,5 +53,6 @@ js/lib/                                   reine Logik, auch für Edge Functions:
 js/views/                                 Heute, Verlauf, Plan, Coach, Mehr, Login
 js/ui/                                    Heatmap, Formulare, DOM-Helfer
 supabase/migrations/                      Datenbankschema mit RLS
+supabase/functions/                       Edge Functions: strava-auth, strava-webhook, whoop-auth, whoop-webhook, sync
 tests/                                    node:test
 ```

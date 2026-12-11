@@ -1,0 +1,39 @@
+name: Edge Functions deployen
+# Deployt die Supabase Edge Functions und überträgt die Secrets aus GitHub nach Supabase.
+# Benötigte GitHub-Secrets: SUPABASE_ACCESS_TOKEN, APP_SECRET, STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET,
+# WHOOP_CLIENT_ID, WHOOP_CLIENT_SECRET (fehlende werden übersprungen).
+on:
+  push:
+    branches: [main]
+    paths: ['supabase/functions/**', 'supabase/config.toml', 'js/lib/**', '.github/workflows/deploy-functions.yml']
+  workflow_dispatch:
+env:
+  PROJECT_REF: gipkeigytjuoodhjcuyr
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Gemeinsame Logik bereitstellen
+        run: rm -rf supabase/functions/_shared/lib && cp -r js/lib supabase/functions/_shared/lib
+      - name: Secrets nach Supabase übertragen
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          APP_SECRET: ${{ secrets.APP_SECRET }}
+          STRAVA_CLIENT_ID: ${{ secrets.STRAVA_CLIENT_ID }}
+          STRAVA_CLIENT_SECRET: ${{ secrets.STRAVA_CLIENT_SECRET }}
+          WHOOP_CLIENT_ID: ${{ secrets.WHOOP_CLIENT_ID }}
+          WHOOP_CLIENT_SECRET: ${{ secrets.WHOOP_CLIENT_SECRET }}
+        run: |
+          args=()
+          for k in APP_SECRET STRAVA_CLIENT_ID STRAVA_CLIENT_SECRET WHOOP_CLIENT_ID WHOOP_CLIENT_SECRET; do
+            if [ -n "${!k}" ]; then args+=("$k=${!k}"); fi
+          done
+          if [ ${#args[@]} -gt 0 ]; then supabase secrets set --project-ref "$PROJECT_REF" "${args[@]}"; fi
+      - name: Functions deployen
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: supabase functions deploy --project-ref "$PROJECT_REF" --use-api

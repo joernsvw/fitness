@@ -4,3 +4,4 @@ node_modules/
 supabase/.temp/
 supabase/.branches/
 *.csv
+supabase/functions/_shared/lib/

@@ -127,3 +127,25 @@ export async function connections() {
   if (state.mode === 'demo') return [];
   return must(await sb.rpc('connection_status'));
 }
+
+// ---------- Verbindungen (Edge Functions) ----------
+async function invoke(name, body) {
+  if (state.mode === 'demo') throw new Error('Im Demo-Modus nicht verfügbar.');
+  const { data, error } = await sb.functions.invoke(name, { body });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch {}
+    throw new Error(msg);
+  }
+  return data;
+}
+export async function connect(provider) {
+  const { url } = await invoke(`${provider}-auth`, { return_to: location.href.split('#')[0] });
+  location.href = url;
+}
+export const disconnect = provider => invoke(`${provider}-auth`, { action: 'disconnect' });
+export const syncNow = (opts = {}) => invoke('sync', opts);
+export async function syncLog(limit = 8) {
+  if (state.mode === 'demo') return [];
+  return must(await sb.from('sync_log').select('kind, status, detail, created_at').order('created_at', { ascending: false }).limit(limit));
+}
