@@ -8,6 +8,7 @@ import { splitActivity, mergeSessions } from './lib/manual.js';
 import { buildSessions } from './lib/merge.js';
 import { DEFAULT_EXERCISES } from './lib/strength.js';
 import { addDays } from './lib/dates.js';
+import { sheetToRows } from './lib/sheet.js';
 
 const SUPABASE_JS = 'https://esm.sh/@supabase/supabase-js@2.120.0';
 
@@ -310,4 +311,52 @@ export async function deleteWorkout(activityId, day) {
   }
   must(await sb.from('activities').delete().eq('id', activityId));
   await remergeDay(day);
+}
+
+// ---------- Sheet-Historie ----------
+/**
+ * Einmaliger Import aus dem Google Sheet. Vorhandene Tagesstatus aus der App werden nicht überschrieben.
+ * Danach werden die betroffenen Monate serverseitig neu zusammengeführt.
+ */
+export async function importSheet(days, logs, onStep) {
+  noDemo();
+  const { activities, statuses } = sheetToRows(days, logs);
+  for (let i = 0; i < activities.length; i += 200) {
+    must(await sb.from('activities').upsert(activities.slice(i, i + 200), { onConflict: 'user_id,source,external_id' }));
+  }
+  const allDays = [...activities.map(a => localDay(a.start_at)), ...statuses.map(s => s.day)].sort();
+  if (!allDays.length) return { activities: 0, statuses: 0 };
+  const have = new Set(must(await sb.from('day_status').select('day').gte('day', allDays[0]).lte('day', allDays.at(-1))).map(r => r.day));
+  const newStatuses = statuses.filter(s => !have.has(s.day));
+  if (newStatuses.length) must(await sb.from('day_status').insert(newStatuses));
+  const months = [...new Set(allDays.map(d => d.slice(0, 7)))];
+  for (let i = 0; i < months.length; i++) {
+    onStep?.(i, months.length, months[i]);
+    const [y, m] = months[i].split('-').map(Number);
+    const until = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+    await invoke('sync', { since: `${months[i]}-01`, until, remerge_only: true });
+  }
+  return { activities: activities.length, statuses: newStatuses.length };
+}
+
+// ---------- Coach ----------
+export async function coachHistory(conversation_id) {
+  if (state.mode === 'demo') return { conversation_id: 'demo', messages: demo.coach || [] };
+  return invoke('coach', { action: 'history', conversation_id });
+}
+export async function coachNew() {
+  if (state.mode === 'demo') { demo.coach = []; return { conversation_id: 'demo', messages: [] }; }
+  return invoke('coach', { action: 'new' });
+}
+export async function coachSend(message, conversation_id) {
+  if (state.mode === 'demo') {
+    demo.coach = [...(demo.coach || []), { role: 'user', content: { text: message } },
+      { role: 'assistant', content: { text: 'Im Demo-Modus antworte ich nicht wirklich. Mit Supabase und API-Key schaue ich mir deine echten Daten an.' } }];
+    return { reply: demo.coach.at(-1).content.text, conversation_id: 'demo' };
+  }
+  return invoke('coach', { message, conversation_id });
+}
+export async function coachSpend() {
+  if (state.mode === 'demo') return { month_usd: 0.42, limit: 100, warn: false };
+  return invoke('coach', { action: 'spend' });
 }

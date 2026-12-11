@@ -39,7 +39,9 @@ export function shouldMerge(a, b, threshold = MERGE_THRESHOLD) {
  * @returns {Array<Array<object>>} Gruppen, sortiert nach Startzeit
  */
 export function groupActivities(activities, threshold = MERGE_THRESHOLD) {
-  const list = activities.filter(a => !a.deleted_at).slice().sort((x, y) => ms(x.start_at) - ms(y.start_at));
+  const live = activities.filter(a => !a.deleted_at);
+  const sheet = live.filter(a => a.source === 'sheet');
+  const list = live.filter(a => a.source !== 'sheet').sort((x, y) => ms(x.start_at) - ms(y.start_at));
   const parent = list.map((_, i) => i);
   const find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
   for (let i = 0; i < list.length; i++) {
@@ -56,7 +58,28 @@ export function groupActivities(activities, threshold = MERGE_THRESHOLD) {
     if (!groups.has(r)) groups.set(r, []);
     groups.get(r).push(a);
   });
-  return [...groups.values()];
+  const out = [...groups.values()];
+  attachSheet(sheet, out);
+  return out.sort((a, b) => ms(a[0].start_at) - ms(b[0].start_at));
+}
+
+/**
+ * Sheet-Einträge haben keine echte Uhrzeit. Sie gehen in der längsten Session derselben
+ * Sportart am selben Tag auf (liefern dort Distanz/Name), sonst bleiben sie eigene Einheiten.
+ * „Kombination" (mehrere Cardio-Sportarten an einem Tag) entfällt, sobald es echte Daten gibt.
+ */
+function attachSheet(sheet, groups) {
+  const dayOf = a => localDay(a.start_at);
+  const dur = g => g.reduce((s, a) => s + (ms(a.end_at) - ms(a.start_at)), 0);
+  for (const sh of sheet) {
+    const day = dayOf(sh);
+    if (sh.locked) { groups.push([sh]); continue; }
+    const sameDay = groups.filter(g => g.some(a => a.source !== 'sheet' && dayOf(a) === day));
+    if (sh.subtype === 'kombination') { if (!sameDay.length) groups.push([sh]); continue; }
+    const fits = sameDay.filter(g => !g.some(a => a.locked) && g.some(a => a.source !== 'sheet' && a.category === sh.category) && !g.some(a => a.source === 'sheet'));
+    if (fits.length) fits.sort((a, b) => dur(b) - dur(a))[0].push(sh);
+    else groups.push([sh]);
+  }
 }
 
 const pick = (group, priority, field) => {
@@ -70,9 +93,11 @@ const sum = (arr, f) => arr.reduce((s, a) => s + (Number(a[f]) || 0), 0);
 
 /** Kennzahlen einer Session aus ihrer Gruppe von Rohaktivitäten. */
 export function combineGroup(group) {
-  const start = Math.min(...group.map(a => ms(a.start_at)));
-  const end = Math.max(...group.map(a => ms(a.end_at)));
-  const category = group[0].category;
+  // Uhrzeit aus echten Quellen; Sheet-Einträge haben nur einen Platzhalter (12:00)
+  const timed = group.some(a => a.source !== 'sheet') ? group.filter(a => a.source !== 'sheet') : group;
+  const start = Math.min(...timed.map(a => ms(a.start_at)));
+  const end = Math.max(...timed.map(a => ms(a.end_at)));
+  const category = (group.find(a => a.source !== 'sheet') || group[0]).category;
 
   const distSrc = pick(group, DISTANCE_PRIORITY, 'distance_m');
   let timeSrc = pick(group, DISTANCE_PRIORITY, 'moving_s'), timeField = 'moving_s';
@@ -88,7 +113,9 @@ export function combineGroup(group) {
 
   // Titel: Strava-Name bevorzugt (dort benenne ich die Einheiten), beim Fußball der des Spiels/Trainings.
   const named = group.filter(a => a.name && a.source !== 'whoop');
-  const main = named.find(a => a.subtype && a.subtype !== 'aufwaermen') || named.slice().sort((x, y) => (y.duration_s || 0) - (x.duration_s || 0))[0];
+  const real = named.filter(a => a.source !== 'sheet');
+  const pool = real.length ? real : named;
+  const main = pool.find(a => a.subtype && a.subtype !== 'aufwaermen' && a.subtype !== 'kombination') || pool.slice().sort((x, y) => (y.duration_s || 0) - (x.duration_s || 0))[0];
   const subtype = (group.find(a => a.subtype && a.subtype !== 'aufwaermen') || group.find(a => a.subtype) || {}).subtype || null;
 
   return {

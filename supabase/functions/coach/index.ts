@@ -1,0 +1,233 @@
+// Coach: Chat mit Claude. Kennt die letzten Wochen und kann per Werkzeug gezielt nachschauen (nur lesen).
+// Body: { message: string, conversation_id?: string } → { reply, conversation_id }
+//       { action: 'history', conversation_id? } → { messages, conversation_id }
+//       { action: 'new' } → neues Gespräch
+import Anthropic from 'npm:@anthropic-ai/sdk@1.20.0';
+import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.120.0';
+import { admin, env, handle, json, requireUser, HttpError } from '../_shared/env.ts';
+import { localDay, addDays } from '../_shared/lib/dates.js';
+import { exerciseHistory, records } from '../_shared/lib/strength.js';
+
+const MODEL = 'claude-opus-5-5';
+const HISTORY = 30;           // so viele Nachrichten des Gesprächs gehen mit
+const MAX_ROUNDS = 6;         // Werkzeug-Runden pro Antwort
+// Preise Claude Opus 5.5 in $ pro 1 Mio. Tokens (Cache-Schreiben = 1,25 × Eingabe)
+const PRICE = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
+const SPEND_WARN_USD = 100;
+
+/** Kosten dieses Monats aus den gespeicherten Antworten. */
+async function monthSpend(db: SupabaseClient, u: string) {
+  const start = localDay(new Date()).slice(0, 7) + '-01T00:00:00+01:00';
+  const { data } = await db.from('coach_messages').select('content').eq('user_id', u).eq('role', 'assistant').gte('created_at', start).range(0, 9999);
+  return ((data || []) as Row[]).reduce((s, r) => s + Number((r.content as Row)?.usd || 0), 0);
+}
+
+const SYSTEM = `Du bist der persönliche Trainings-Coach von Jörn in seiner Fitness-App. Antworte auf Deutsch, locker und direkt, per Du.
+Er liest auf dem Handy: kurz halten (meist 2–6 Sätze oder eine knappe Liste), keine langen Einleitungen.
+
+Was du über ihn weißt:
+- Fußball hat Priorität 1 (Training meist Di/Do, Spiel oft Fr/Wochenende). Pläne müssen flexibel um Fußball und volle Tage herum funktionieren.
+- Er läuft viel (Zone 2, Intervalle), fährt Rad (auch Rolle/Indoor), schwimmt, macht Kraft (geloggt in der App, Puls über WHOOP).
+- Sein Ziel: möglichst wenige Ruhetage ohne Grund, aber Verletzungen ernst nehmen. Tagesstatus in der App: Ruhetag, Krank, Kater, Daydrinking, Ausgebucht.
+- Verletzungen trackt er in der App mit Schwere 1–3 und täglichem Check-in.
+
+Wie du arbeitest:
+- Stütze Aussagen auf seine Daten. Wenn dir etwas fehlt, nutze die Werkzeuge statt zu raten. Sag ehrlich, wenn Daten fehlen.
+- Unterscheide gemessene Werte (Strava/WHOOP/Sheet) von deinen Schätzungen.
+- Bei Schmerzen, die nicht besser werden, oder Warnzeichen: zu Pause oder Arzt raten, keine Diagnosen.
+- Du kannst nichts in der App ändern. Konkrete Vorschläge (z. B. eine Einheit) formulierst du so, dass er sie selbst eintragen kann.`;
+
+type Row = Record<string, unknown>;
+
+/** Tagesübersicht für einen Zeitraum: Einheiten, Status/Notiz, Recovery. */
+async function daySummaries(db: SupabaseClient, u: string, from: string, to: string) {
+  const [s, st, rec] = await Promise.all([
+    db.from('sessions').select('day, category, subtype, title, duration_s, distance_m, hr_avg, strain').eq('user_id', u).gte('day', from).lte('day', to).order('start_at'),
+    db.from('day_status').select('day, status, note').eq('user_id', u).gte('day', from).lte('day', to),
+    db.from('recovery_daily').select('day, recovery_score, hrv_ms, rhr, sleep_hours, day_strain').eq('user_id', u).gte('day', from).lte('day', to)
+  ]);
+  const out: Record<string, Row> = {};
+  const day = (d: string) => (out[d] ||= { tag: d });
+  for (const x of (s.data || []) as Row[]) {
+    const d = day(x.day as string);
+    ((d.einheiten ||= []) as unknown[]).push({
+      sport: x.category, art: x.subtype || undefined, titel: x.title || undefined,
+      min: x.duration_s ? Math.round(Number(x.duration_s) / 60) : undefined,
+      km: x.distance_m ? Math.round(Number(x.distance_m) / 100) / 10 : undefined,
+      puls: x.hr_avg || undefined, strain: x.strain || undefined
+    });
+  }
+  for (const x of (st.data || []) as Row[]) Object.assign(day(x.day as string), { status: x.status || undefined, notiz: x.note || undefined });
+  for (const x of (rec.data || []) as Row[]) day(x.day as string).recovery = { score: x.recovery_score, hrv: x.hrv_ms, ruhepuls: x.rhr, schlaf_h: x.sleep_hours, tages_strain: x.day_strain };
+  const res: Row[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) res.push(out[d] || { tag: d, ruhetag: true });
+  return res;
+}
+
+async function injuries(db: SupabaseClient, u: string) {
+  const { data } = await db.from('injuries').select('body_part, side, severity, start_day, end_day, note, injury_updates(day, trend, severity)').eq('user_id', u).order('start_day', { ascending: false }).limit(20);
+  return data || [];
+}
+
+async function strength(db: SupabaseClient, u: string, name: string | undefined, weeks: number) {
+  const since = addDays(localDay(new Date()), -7 * weeks);
+  const [{ data: exs }, { data: sets }] = await Promise.all([
+    db.from('exercises').select('id, name, muscle_groups').eq('user_id', u),
+    db.from('strength_sets').select('activity_id, exercise_id, set_no, reps, weight_kg, is_warmup, done_at').eq('user_id', u).gte('done_at', since).order('done_at')
+  ]);
+  const list = ((exs || []) as Row[]).filter(e => !name || String(e.name).toLowerCase().includes(name.toLowerCase()));
+  return list.map(e => {
+    const h = exerciseHistory(((sets || []) as Row[]).filter(s => s.exercise_id === e.id));
+    if (!h.length) return null;
+    const r = records(h);
+    return {
+      uebung: e.name, muskeln: e.muscle_groups, bestes_1rm_geschaetzt: r.e1rm, max_gewicht: r.weight, max_wdh: r.reps,
+      trainings: h.slice(-8).map(x => ({ tag: x.day, saetze: x.sets.map((s: Row) => `${s.weight_kg ?? 'KG'}x${s.reps}`).join(' '), e1rm: x.e1rm }))
+    };
+  }).filter(Boolean);
+}
+
+async function yearStats(db: SupabaseClient, u: string, year: number) {
+  const from = `${year}-01-01`, to = year === new Date().getFullYear() ? localDay(new Date()) : `${year}-12-31`;
+  const [{ data: s }, { data: st }] = await Promise.all([
+    db.from('sessions').select('day, category, duration_s, distance_m').eq('user_id', u).gte('day', from).lte('day', to).range(0, 4999),
+    db.from('day_status').select('day, status').eq('user_id', u).gte('day', from).lte('day', to)
+  ]);
+  const active = new Set(((s || []) as Row[]).map(x => x.day));
+  const perCat: Record<string, { tage: Set<unknown>; km: number; std: number }> = {};
+  for (const x of (s || []) as Row[]) {
+    const c = (perCat[x.category as string] ||= { tage: new Set(), km: 0, std: 0 });
+    c.tage.add(x.day); c.km += Number(x.distance_m || 0) / 1000; c.std += Number(x.duration_s || 0) / 3600;
+  }
+  let days = 0; for (let d = from; d <= to; d = addDays(d, 1)) days++;
+  const status: Record<string, number> = {};
+  for (const x of (st || []) as Row[]) if (x.status && !active.has(x.day)) status[x.status as string] = (status[x.status as string] || 0) + 1;
+  return {
+    jahr: year, tage: days, aktive_tage: active.size, ruhetage: days - active.size, ruhetage_nach_status: status,
+    je_sportart: Object.fromEntries(Object.entries(perCat).map(([k, v]) => [k, { tage: v.tage.size, km: Math.round(v.km), stunden: Math.round(v.std) }]))
+  };
+}
+
+const TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'tage_abfragen',
+    description: 'Tagesübersicht für einen Zeitraum (max. 120 Tage): Einheiten mit Sportart, Dauer, km, Puls, Strain; Tagesstatus und Notizen; WHOOP-Recovery. Tage ohne Eintrag sind Ruhetage.',
+    input_schema: { type: 'object', properties: { von: { type: 'string', description: 'YYYY-MM-DD' }, bis: { type: 'string', description: 'YYYY-MM-DD' } }, required: ['von', 'bis'], additionalProperties: false }
+  },
+  {
+    name: 'kraft_abfragen',
+    description: 'Kraftfortschritt je Übung: geschätztes 1RM (Epley), Bestwerte und die letzten Trainings mit Sätzen.',
+    input_schema: { type: 'object', properties: { uebung: { type: 'string', description: 'Teil des Übungsnamens, leer = alle' }, wochen: { type: 'integer', description: 'Zeitraum in Wochen, Standard 26' } }, additionalProperties: false }
+  },
+  {
+    name: 'jahresstatistik',
+    description: 'Jahreszahlen: aktive Tage, Ruhetage (nach Status), Tage/km/Stunden je Sportart.',
+    input_schema: { type: 'object', properties: { jahr: { type: 'integer' } }, required: ['jahr'], additionalProperties: false }
+  },
+  {
+    name: 'verletzungen',
+    description: 'Alle Verletzungen (aktiv und abgeheilt) mit Verlauf der Check-ins.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false }
+  }
+];
+
+async function runTool(db: SupabaseClient, u: string, name: string, input: Row): Promise<unknown> {
+  const valid = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  switch (name) {
+    case 'tage_abfragen': {
+      if (!valid(input.von) || !valid(input.bis)) throw new Error('von/bis als YYYY-MM-DD angeben');
+      let from = input.von as string; const to = input.bis as string;
+      if (to < from) throw new Error('bis liegt vor von');
+      if (addDays(from, 120) < to) from = addDays(to, -120);
+      return daySummaries(db, u, from, to);
+    }
+    case 'kraft_abfragen': return strength(db, u, (input.uebung as string) || undefined, Math.min(104, Number(input.wochen) || 26));
+    case 'jahresstatistik': return yearStats(db, u, Number(input.jahr) || new Date().getFullYear());
+    case 'verletzungen': return injuries(db, u);
+    default: throw new Error(`Unbekanntes Werkzeug ${name}`);
+  }
+}
+
+/** Kontext, der jeder Antwort mitgegeben wird. */
+async function context(db: SupabaseClient, u: string) {
+  const today = localDay(new Date());
+  const weekday = new Date().toLocaleDateString('de-DE', { weekday: 'long', timeZone: 'Europe/Berlin' });
+  const [days, inj] = await Promise.all([daySummaries(db, u, addDays(today, -20), today), injuries(db, u)]);
+  const active = (inj as Row[]).filter(i => !i.end_day);
+  return `Heute ist ${weekday}, ${today}.
+Aktive Verletzungen: ${active.length ? JSON.stringify(active) : 'keine'}
+Letzte 21 Tage: ${JSON.stringify(days)}`;
+}
+
+Deno.serve(handle(async req => {
+  const u = await requireUser(req);
+  const db = admin();
+  const body = await req.json().catch(() => ({}));
+
+  // neuestes Gespräch bestimmen
+  let conv: string | null = body.conversation_id || null;
+  if (!conv && body.action !== 'new') {
+    const { data } = await db.from('coach_messages').select('conversation_id').eq('user_id', u).order('created_at', { ascending: false }).limit(1);
+    conv = (data?.[0]?.conversation_id as string) || null;
+  }
+  if (body.action === 'new') return json({ conversation_id: crypto.randomUUID(), messages: [] });
+  const loadHistory = async () => conv
+    ? ((await db.from('coach_messages').select('role, content, created_at').eq('user_id', u).eq('conversation_id', conv).order('created_at', { ascending: false }).limit(HISTORY)).data || []).reverse()
+    : [];
+  if (body.action === 'history') return json({ conversation_id: conv, messages: await loadHistory() });
+  if (body.action === 'spend') { const m = await monthSpend(db, u); return json({ month_usd: Math.round(m * 100) / 100, limit: SPEND_WARN_USD, warn: m >= SPEND_WARN_USD }); }
+
+  const text = String(body.message || '').trim();
+  if (!text) throw new HttpError(400, 'Nachricht fehlt');
+  if (text.length > 4000) throw new HttpError(400, 'Nachricht zu lang');
+  conv ||= crypto.randomUUID();
+
+  const history = (await loadHistory()) as { role: 'user' | 'assistant'; content: { text: string } }[];
+  const messages: Anthropic.MessageParam[] = history.map(m => ({ role: m.role, content: m.content.text }));
+  // Gespräch muss mit „user" beginnen und abwechseln
+  while (messages.length && messages[0].role !== 'user') messages.shift();
+  messages.push({ role: 'user', content: text });
+
+  const client = new Anthropic({ apiKey: env('ANTHROPIC_API_KEY') });
+  const system: Anthropic.TextBlockParam[] = [
+    { type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: await context(db, u) }
+  ];
+
+  let reply = '';
+  const used: string[] = [];
+  const tok = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    // Bei einer Ablehnung durch die Sicherheitsfilter springt serverseitig ein Ersatzmodell ein
+    const res = await client.beta.messages.create({
+      model: MODEL, max_tokens: 16000, system, tools: TOOLS, messages: messages as Anthropic.Beta.BetaMessageParam[],
+      output_config: { effort: 'medium' },
+      betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default'
+    }) as unknown as Anthropic.Message;
+    const us = res.usage as unknown as Row;
+    tok.input += Number(us.input_tokens || 0); tok.output += Number(us.output_tokens || 0);
+    tok.cacheRead += Number(us.cache_read_input_tokens || 0); tok.cacheWrite += Number(us.cache_creation_input_tokens || 0);
+    if (res.stop_reason === 'refusal') { reply = 'Dazu kann ich leider nichts sagen.'; break; }
+    const textOut = res.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('\n').trim();
+    const calls = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
+    if (res.stop_reason !== 'tool_use' || !calls.length) { reply = textOut || reply; break; }
+    messages.push({ role: 'assistant', content: res.content });
+    const results: Anthropic.ToolResultBlockParam[] = await Promise.all(calls.map(async c => {
+      used.push(c.name);
+      try { return { type: 'tool_result' as const, tool_use_id: c.id, content: JSON.stringify(await runTool(db, u, c.name, (c.input || {}) as Row)) }; }
+      catch (e) { return { type: 'tool_result' as const, tool_use_id: c.id, content: (e as Error).message, is_error: true }; }
+    }));
+    messages.push({ role: 'user', content: results });
+    if (round === MAX_ROUNDS - 1) reply = textOut || 'Ich habe zu viele Daten nachgeschlagen, frag bitte etwas konkreter.';
+  }
+  if (!reply) reply = 'Keine Antwort erhalten, versuch es bitte noch mal.';
+
+  const usd = Math.round((tok.input * PRICE.input + tok.output * PRICE.output + tok.cacheRead * PRICE.cacheRead + tok.cacheWrite * PRICE.cacheWrite) / 1e6 * 10000) / 10000;
+  const now = Date.now();
+  await db.from('coach_messages').insert([
+    { user_id: u, conversation_id: conv, role: 'user', content: { text }, created_at: new Date(now).toISOString() },
+    { user_id: u, conversation_id: conv, role: 'assistant', content: { text: reply, tools: used, usd, tokens: tok }, created_at: new Date(now + 1).toISOString() }
+  ]);
+  const month_usd = Math.round(await monthSpend(db, u) * 100) / 100;
+  return json({ reply, conversation_id: conv, tools: used, usd, month_usd, warn: month_usd >= SPEND_WARN_USD });
+}));
