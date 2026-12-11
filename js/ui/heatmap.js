@@ -1,10 +1,10 @@
 // Jahres-Heatmap im GitHub-Stil: Spalten = Wochen (Mo–So), Felder nach Sportart eingefärbt.
 // Mehrere Sportarten an einem Tag → Feld in Streifen geteilt.
-import { CATEGORIES, CATEGORY_KEYS } from '../lib/sports.js';
+import { CATEGORIES, CATEGORY_KEYS, DAY_STATUS, STATUS_KEYS } from '../lib/sports.js';
 import { yearDays, weekday, parseDay } from '../lib/dates.js';
 
 const CELL = 13, GAP = 3, TOP = 16, LEFT = 22;
-const STATUS_COLOR = { krank: '#5b4440', kater: '#4d4636', nichts: null };
+const STATUS_COLOR = Object.fromEntries(STATUS_KEYS.map(k => [k, DAY_STATUS[k].color]));
 const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
 /**
@@ -45,7 +45,7 @@ export function heatmapSvg(dayMap, { year, today, cats, selected }) {
     } else {
       const fill = future ? 'transparent' : (d?.status && STATUS_COLOR[d.status]) || 'var(--empty)';
       out += `<rect class="cell" data-day="${day}" x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="2.5" fill="${fill}"${future ? ' stroke="var(--empty)"' : ''}/>`;
-      if (d?.status) title += ': ' + d.status;
+      if (d?.status) title += ': ' + DAY_STATUS[d.status].label;
     }
     if (day === today) out += `<rect class="today" x="${x - 1}" y="${y - 1}" width="${CELL + 2}" height="${CELL + 2}" rx="3"/>`;
     if (day === selected) out += `<rect class="sel" x="${x - 1.5}" y="${y - 1.5}" width="${CELL + 3}" height="${CELL + 3}" rx="3.5"/>`;
@@ -63,5 +63,5 @@ export function columnX(year, day) {
 
 export function legendHtml() {
   return `<div class="legend">${CATEGORY_KEYS.map(c => `<span><i style="background:${CATEGORIES[c].color}"></i>${CATEGORIES[c].label}</span>`).join('')}
-    <span><i style="background:var(--empty)"></i>Ruhetag</span><span><i style="background:${STATUS_COLOR.krank}"></i>Krank</span><span><i style="background:${STATUS_COLOR.kater}"></i>Kater</span></div>`;
+    <span><i style="background:var(--empty)"></i>Ruhetag</span>${STATUS_KEYS.filter(k => STATUS_COLOR[k]).map(k => `<span><i style="background:${STATUS_COLOR[k]}"></i>${DAY_STATUS[k].label}</span>`).join('')}</div>`;
 }

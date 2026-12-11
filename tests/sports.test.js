@@ -69,3 +69,9 @@ test('Footbar-Untertypen', () => {
   assert.equal(footballSubtype('Aufwärmen by Footbar'), 'aufwaermen');
   assert.equal(footballSubtype('Irgendwas by Footbar'), null);
 });
+
+test('Sheet: neue Status hin und zurück', () => {
+  assert.deepEqual(categorizeSheet('Daydrinking'), { status: 'daydrinking' });
+  assert.deepEqual(categorizeSheet('Ausgebucht'), { status: 'ausgebucht' });
+  assert.equal(sheetActivity([], 'ausgebucht'), 'Ausgebucht');
+});

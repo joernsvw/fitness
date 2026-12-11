@@ -1,5 +1,5 @@
 // Tageskarte und Kennzahlen für Heatmap, „Heute" und Verlauf.
-import { CATEGORY_KEYS, FILTERS } from './sports.js';
+import { CATEGORY_KEYS, FILTERS, STATUS_KEYS } from './sports.js';
 import { addDays, yearDays, weekStart } from './dates.js';
 
 /**
@@ -23,7 +23,7 @@ export function buildDayMap(sessions = [], statuses = []) {
     c.distance_m += Number(s.distance_m) || 0;
     c.count++;
   }
-  for (const st of statuses) get(st.day).status = st.status;
+  for (const st of statuses) { const d = get(st.day); d.status = st.status || null; d.note = st.note || null; }
   return map;
 }
 
@@ -45,22 +45,24 @@ export function computeStats(dayMap, { year, today, filter = [] }) {
   const cats = filterCategories(filter);
   const days = yearDays(year).filter(d => d <= today);
   let active = 0, matching = 0, longest = 0, run = 0, longestMatch = 0, runMatch = 0;
-  const rest = { total: 0, nichts: 0, krank: 0, kater: 0, ohne: 0 };
+  const rest = { total: 0, ohne: 0, ...Object.fromEntries(STATUS_KEYS.map(k => [k, 0])) };
+  const statusDays = Object.fromEntries(STATUS_KEYS.map(k => [k, 0]));   // auch Tage mit Mini-Einheit
   const perCat = Object.fromEntries(CATEGORY_KEYS.map(c => [c, 0]));
   for (const day of days) {
     const d = dayMap.get(day);
+    if (d?.status) statusDays[d.status]++;
     if (isActive(d)) {
       active++; run++; longest = Math.max(longest, run);
       d.cats.forEach(c => perCat[c]++);
     } else {
       run = 0; rest.total++;
-      rest[d?.status || 'ohne']++;
+      rest[d?.status && d.status in rest ? d.status : 'ohne']++;
     }
     if (d && [...d.cats].some(c => cats.has(c))) { matching++; runMatch++; longestMatch = Math.max(longestMatch, runMatch); }
     else runMatch = 0;
   }
   return {
-    days: days.length, active, rest, perCat,
+    days: days.length, active, rest, statusDays, perCat,
     longestStreak: longest,
     currentStreak: currentStreak(dayMap, today),
     matching, longestMatch

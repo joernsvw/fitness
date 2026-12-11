@@ -59,3 +59,16 @@ test('Wochenumfang gefiltert', () => {
   assert.equal(w[1].distance_m, 6000);
   assert.equal(w[1].activeDays, 1);
 });
+
+test('Neue Status: Daydrinking und Ausgebucht, auch neben Mini-Einheit', () => {
+  const map = buildDayMap(
+    [{ day: '2027-01-03', category: 'kraft', duration_s: 600 }],
+    [{ day: '2027-01-02', status: 'daydrinking' }, { day: '2027-01-03', status: 'ausgebucht' }, { day: '2027-01-04', status: null, note: 'Wade zwickt' }]
+  );
+  const s = computeStats(map, { year: 2027, today: '2027-01-04' });
+  assert.equal(s.rest.daydrinking, 1);
+  assert.equal(s.rest.ausgebucht, 0);        // Tag mit Liegestützen zählt als aktiv …
+  assert.equal(s.statusDays.ausgebucht, 1);  // … ist aber als ausgebucht markiert
+  assert.equal(s.rest.ohne, 2);              // 01.01. und 04.01. (nur Notiz)
+  assert.equal(map.get('2027-01-04').note, 'Wade zwickt');
+});
