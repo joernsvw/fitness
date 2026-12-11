@@ -32,7 +32,8 @@ Deno.serve(handle(async req => {
     expires_at: new Date(Date.now() + t.expires_in * 1000).toISOString(), scope: t.scope, connected_at: new Date().toISOString()
   }, { onConflict: 'user_id,provider' });
   await log(db, st.u, 'whoop-connect', 'ok', { athlete: profile?.user_id });
-  const since = Date.UTC(new Date().getUTCFullYear() - 1, 0, 1);
+  // Beim Verbinden nur die letzten 30 Tage; den Rest holt „Verlauf importieren" monatsweise.
+  const since = Date.now() - 30 * 86400000;
   // @ts-ignore
   EdgeRuntime.waitUntil(syncWhoop(db, st.u, since).catch(e => log(db, st.u, 'whoop-sync', 'error', { message: String(e) })));
   return backToApp(st.r, 'whoop=verbunden');

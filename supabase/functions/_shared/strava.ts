@@ -25,6 +25,7 @@ export async function stravaApi(path: string, token: string, init: RequestInit =
     } catch (_) { /* nächste Basis probieren */ }
   }
   if (!last) throw new Error('Strava nicht erreichbar');
+  if (last.status === 429) throw new Error('Strava-Limit erreicht (100 Abrufe/15 min), bitte später weitermachen');
   if (!last.ok) throw new Error(`Strava ${path}: ${last.status} ${await last.text()}`);
   return last.status === 204 ? null : last.json();
 }
@@ -62,11 +63,11 @@ async function upsert(db: SupabaseClient, userId: string, rows: Record<string, u
 }
 
 /** Alle Aktivitäten seit `sinceMs` laden, speichern, Tage neu zusammenführen. */
-export async function syncStrava(db: SupabaseClient, userId: string, sinceMs: number) {
+export async function syncStrava(db: SupabaseClient, userId: string, sinceMs: number, untilMs?: number) {
   const token = await stravaToken(db, userId);
   const rows: Record<string, unknown>[] = [];
   for (let page = 1; page < 30; page++) {
-    const list = await stravaApi(`/athlete/activities?after=${Math.floor(sinceMs / 1000)}&per_page=200&page=${page}`, token);
+    const list = await stravaApi(`/athlete/activities?after=${Math.floor(sinceMs / 1000)}${untilMs ? `&before=${Math.floor(untilMs / 1000)}` : ''}&per_page=200&page=${page}`, token);
     rows.push(...list.map(stravaToActivity));
     if (list.length < 200) break;
   }
@@ -74,7 +75,7 @@ export async function syncStrava(db: SupabaseClient, userId: string, sinceMs: nu
   const days = rows.map(r => localDay(r.start_at as string));
   const n = await remerge(db, userId, days);
   await db.from('connections').update({ last_sync_at: new Date().toISOString() }).eq('user_id', userId).eq('provider', 'strava');
-  await log(db, userId, 'strava-sync', 'ok', { activities: rows.length, sessions: n });
+  await log(db, userId, 'strava-sync', 'ok', { von: new Date(sinceMs).toISOString().slice(0, 10), activities: rows.length, sessions: n });
   return rows.length;
 }
 

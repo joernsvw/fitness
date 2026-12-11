@@ -4,6 +4,7 @@
 import { config } from './config.js';
 import { demoData } from './demo.js';
 import { localDay } from './lib/dates.js';
+import { splitActivity, mergeSessions } from './lib/manual.js';
 
 const SUPABASE_JS = 'https://esm.sh/@supabase/supabase-js@2.120.0';
 
@@ -50,9 +51,39 @@ const must = ({ data, error }) => { if (error) throw new Error(error.message); r
 export async function sessions(from, to) {
   if (state.mode === 'demo') return demo.sessions.filter(s => s.day >= from && s.day <= to).sort((a, b) => b.start_at.localeCompare(a.start_at));
   const rows = must(await sb.from('sessions')
-    .select('*, activities(id, source, name, sport_type, distance_m, moving_s, duration_s, hr_avg, hr_max, strain, calories, start_at)')
+    .select('*, activities(id, source, category, subtype, name, sport_type, distance_m, moving_s, duration_s, hr_avg, hr_max, strain, calories, start_at, end_at, deleted_at)')
     .gte('day', from).lte('day', to).order('start_at', { ascending: false }).range(0, 4999));
-  return rows.map(s => ({ ...s, sources: [...new Set((s.activities || []).map(a => a.source))] }));
+  return rows.map(s => {
+    const activities = (s.activities || []).filter(a => !a.deleted_at);
+    return { ...s, activities, sources: [...new Set(activities.map(a => a.source))] };
+  });
+}
+
+// ---------- Manuell trennen / zusammenführen ----------
+const noDemo = () => { if (state.mode === 'demo') throw new Error('Im Demo-Modus nicht verfügbar.'); };
+
+/** Eine Quelle aus einer Session lösen → eigene Session. Beide bleiben danach gesperrt. */
+export async function splitSession(session, activityId) {
+  noDemo();
+  const { rest, split } = splitActivity(session, activityId);
+  must(await sb.from('sessions').update(rest).eq('id', session.id));
+  const ins = must(await sb.from('sessions').insert(split).select('id').single());
+  must(await sb.from('activities').update({ session_id: ins.id }).eq('id', activityId));
+}
+
+/** Weitere Sessions in `main` aufgehen lassen. */
+export async function joinSessions(main, others) {
+  noDemo();
+  const { keep, drop } = mergeSessions(main, others);
+  must(await sb.from('activities').update({ session_id: main.id }).in('session_id', drop));
+  must(await sb.from('sessions').update(keep).eq('id', main.id));
+  must(await sb.from('sessions').delete().in('id', drop));
+}
+
+/** Sperre aufheben: beim nächsten Abgleich wird die Session wieder automatisch zusammengeführt. */
+export async function unlockSession(id) {
+  noDemo();
+  must(await sb.from('sessions').update({ merge_locked: false }).eq('id', id));
 }
 
 export async function statuses(from, to) {
@@ -145,6 +176,33 @@ export async function connect(provider) {
 }
 export const disconnect = provider => invoke(`${provider}-auth`, { action: 'disconnect' });
 export const syncNow = (opts = {}) => invoke('sync', opts);
+
+/**
+ * Historien-Import monatsweise ab 1.1. des Vorjahres (kurze Aufrufe statt eines langen Jobs).
+ * `onStep(done, total, label)` meldet den Fortschritt. Bricht beim ersten Fehler ab.
+ */
+export async function importHistory(onStep, fromDay = `${new Date().getFullYear() - 1}-01-01`) {
+  const today = localDay(new Date());
+  const months = [];
+  for (let d = fromDay; d <= today; ) {
+    const [y, m] = d.split('-').map(Number);
+    const n = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+    months.push([d, n]);
+    d = n;
+  }
+  const total = { strava: 0, whoop: 0 };
+  for (let i = 0; i < months.length; i++) {
+    const [since, until] = months[i];
+    onStep?.(i, months.length, since.slice(0, 7));
+    const r = await syncNow({ since, until });
+    for (const [k, v] of Object.entries(r.result || {})) {
+      if (typeof v !== 'number') throw new Error(`${k === 'strava' ? 'Strava' : 'WHOOP'} ${since.slice(0, 7)}: ${v}`);
+      total[k] += v;
+    }
+  }
+  onStep?.(months.length, months.length, '');
+  return total;
+}
 export async function syncLog(limit = 8) {
   if (state.mode === 'demo') return [];
   return must(await sb.from('sync_log').select('kind, status, detail, created_at').order('created_at', { ascending: false }).limit(limit));

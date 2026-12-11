@@ -111,26 +111,54 @@ export function sessionLine(s) {
     <span class="r">${right}</span></button></li>`;
 }
 
-export function sessionSheet(s, onDone) {
+const actValues = a => [
+  a.distance_m ? `${fmtKm(a.distance_m)} km` : null,
+  fmtDuration(a.moving_s || a.duration_s),
+  a.hr_avg ? `${a.hr_avg} bpm` : null,
+  a.strain ? `Strain ${String(a.strain).replace('.', ',')}` : null
+].filter(Boolean).join(' · ');
+
+/** Detail einer Einheit mit allen Quellen. `sameDay`: andere Einheiten des Tages (zum Zusammenführen). */
+export function sessionSheet(s, onDone, sameDay = []) {
   const c = CATEGORIES[s.category];
+  const others = sameDay.filter(o => o.id !== s.id);
+  const acts = s.activities || [];
   openSheet(s.title || c.label, (el, close) => {
     const kv = [
       ['Sportart', c.label + (s.subtype ? ` (${s.subtype})` : '')],
       ['Datum', dayLabel(s.day, true)],
+      ['Uhrzeit', `${new Date(s.start_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}–${new Date(s.end_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`],
       ['Dauer', fmtDuration(s.duration_s)],
       s.distance_m ? ['Distanz', `${fmtKm(s.distance_m)} km`] : null,
       s.hr_avg ? ['Puls Ø / max', `${s.hr_avg}${s.hr_max ? ' / ' + s.hr_max : ''} bpm`] : null,
       s.strain ? ['Strain', String(s.strain).replace('.', ',')] : null,
       s.calories ? ['Kalorien', `${s.calories} kcal`] : null
     ].filter(Boolean);
+    const canSplit = acts.length > 1;
     el.innerHTML = `
       <ul class="list">${kv.map(([k, v]) => `<li><span class="main muted">${k}</span><span class="r">${esc(v)}</span></li>`).join('')}</ul>
       <h3 class="muted small" style="margin:16px 0 4px">Quellen</h3>
-      <p>${srcTags(s) || '<span class="muted">–</span>'}</p>
-      ${(s.activities || []).length ? `<ul class="list small">${s.activities.map(a => `<li><span class="main">${esc(SRC[a.source] || a.source)}: ${esc(a.name || a.sport_type || '')}</span><span class="r">${a.distance_m ? fmtKm(a.distance_m) + ' km' : fmtDuration(a.moving_s || a.duration_s)}</span></li>`).join('')}</ul>` : ''}
-      <p class="small muted">Trennen und Zusammenführen kommt in Etappe 3.</p>
-      ${(s.sources || []).every(x => x === 'manual') ? '<button class="btn danger block" data-del>Eintrag löschen</button>' : ''}`;
+      ${acts.length ? `<ul class="list small">${acts.map(a => `<li><span class="main"><div class="t">${esc(SRC[a.source] || a.source)}${a.name ? ': ' + esc(a.name) : a.sport_type ? ': ' + esc(a.sport_type) : ''}</div>
+        <div class="m">${new Date(a.start_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${esc(actValues(a))}</div></span>
+        ${canSplit ? `<button class="btn ghost" data-split="${esc(a.id)}">Abtrennen</button>` : ''}</li>`).join('')}</ul>` : `<p>${srcTags(s) || '<span class="muted">–</span>'}</p>`}
+      ${others.length ? `<h3 class="muted small" style="margin:16px 0 4px">Zusammenführen mit</h3>
+        <ul class="list small">${others.map(o => `<li><span class="main"><div class="t">${esc(o.title || CATEGORIES[o.category].label)}</div>
+          <div class="m">${new Date(o.start_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${fmtDuration(o.duration_s)}${srcTags(o)}</div></span>
+          <button class="btn ghost" data-join="${esc(o.id)}">Zusammenführen</button></li>`).join('')}</ul>` : ''}
+      ${s.merge_locked ? `<p class="small muted" style="margin-top:12px">Manuell bearbeitet, der automatische Abgleich lässt diese Einheit in Ruhe.</p>
+        <button class="btn ghost block" data-unlock>Wieder automatisch zusammenführen</button>` : ''}
+      ${(s.sources || []).length && (s.sources || []).every(x => x === 'manual') ? '<button class="btn danger block" data-del style="margin-top:10px">Eintrag löschen</button>' : ''}
+      <p class="error small"></p>`;
+    const run = (btn, fn, msg) => async () => {
+      btn.disabled = true;
+      try { await fn(); close(); toast(msg); onDone?.(); }
+      catch (e) { btn.disabled = false; $('.error', el).textContent = e.message; }
+    };
+    $$('[data-split]', el).forEach(b => b.onclick = run(b, () => db.splitSession(s, b.dataset.split), 'Getrennt'));
+    $$('[data-join]', el).forEach(b => b.onclick = run(b, () => db.joinSessions(s, [others.find(o => String(o.id) === b.dataset.join)]), 'Zusammengeführt'));
+    const un = $('[data-unlock]', el);
+    if (un) un.onclick = run(un, () => db.unlockSession(s.id), 'Wird beim nächsten Abgleich neu zusammengeführt');
     const del = $('[data-del]', el);
-    if (del) del.onclick = async () => { await db.deleteSession(s.id); close(); toast('Gelöscht'); onDone?.(); };
+    if (del) del.onclick = run(del, () => db.deleteSession(s.id), 'Gelöscht');
   });
 }

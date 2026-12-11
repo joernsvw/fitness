@@ -33,17 +33,24 @@ export async function whoopToken(db: SupabaseClient, userId: string): Promise<st
 }
 
 export async function whoopApi(path: string, token: string) {
-  const res = await fetch(API + path, { headers: { Authorization: `Bearer ${token}` } });
+  let res = await fetch(API + path, { headers: { Authorization: `Bearer ${token}` } });
+  // Rate-Limit (100/min): kurz warten und erneut versuchen
+  for (let i = 0; res.status === 429 && i < 3; i++) {
+    const wait = Math.min(60, Number(res.headers.get('retry-after')) || 20);
+    await new Promise(r => setTimeout(r, wait * 1000));
+    res = await fetch(API + path, { headers: { Authorization: `Bearer ${token}` } });
+  }
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`WHOOP ${path}: ${res.status} ${await res.text()}`);
   return res.json();
 }
 
-async function collection(path: string, token: string, startIso: string) {
+async function collection(path: string, token: string, startIso: string, endIso?: string) {
   const out: Record<string, unknown>[] = [];
   let next: string | null = null;
   for (let i = 0; i < 60; i++) {
     const q = new URLSearchParams({ limit: '25', start: startIso });
+    if (endIso) q.set('end', endIso);
     if (next) q.set('nextToken', next);
     const page = await whoopApi(`${path}?${q}`, token);
     if (!page) break;
@@ -61,18 +68,19 @@ async function upsertActivities(db: SupabaseClient, userId: string, rows: Record
   }
 }
 
-/** Workouts, Recovery, Schlaf und Tages-Strain seit `sinceMs` laden. */
-export async function syncWhoop(db: SupabaseClient, userId: string, sinceMs: number) {
+/** Workouts, Recovery, Schlaf und Tages-Strain zwischen `sinceMs` und `untilMs` (optional) laden. */
+export async function syncWhoop(db: SupabaseClient, userId: string, sinceMs: number, untilMs?: number) {
   const token = await whoopToken(db, userId);
   const start = new Date(sinceMs).toISOString();
+  const end = untilMs ? new Date(untilMs).toISOString() : undefined;
 
-  const workouts = await collection('/v2/activity/workout', token, start);
+  const workouts = await collection('/v2/activity/workout', token, start, end);
   const rows = workouts.map(w => whoopWorkoutToActivity(w));
   await upsertActivities(db, userId, rows);
   const n = await remerge(db, userId, rows.map(r => localDay(r.start_at as string)));
 
   const [recoveries, sleeps, cycles] = await Promise.all([
-    collection('/v2/recovery', token, start), collection('/v2/activity/sleep', token, start), collection('/v2/cycle', token, start)
+    collection('/v2/recovery', token, start, end), collection('/v2/activity/sleep', token, start, end), collection('/v2/cycle', token, start, end)
   ]);
   const sleepById = new Map(sleeps.map(s => [String(s.id), s]));
   const daily = new Map<string, Record<string, unknown>>();
@@ -95,7 +103,7 @@ export async function syncWhoop(db: SupabaseClient, userId: string, sinceMs: num
     if (error) throw error;
   }
   await db.from('connections').update({ last_sync_at: new Date().toISOString() }).eq('user_id', userId).eq('provider', 'whoop');
-  await log(db, userId, 'whoop-sync', 'ok', { workouts: rows.length, sessions: n, days: recRows.length });
+  await log(db, userId, 'whoop-sync', 'ok', { von: start.slice(0, 10), workouts: rows.length, sessions: n, days: recRows.length });
   return rows.length;
 }
 
