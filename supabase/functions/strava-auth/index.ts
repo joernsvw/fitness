@@ -42,7 +42,8 @@ Deno.serve(handle(async req => {
   const sub = await ensureStravaSubscription(`${FUNCTIONS_URL()}/strava-webhook`);
   await log(db, st.u, 'strava-connect', 'ok', { subscription: sub });
   // Import ab 1.1. des Vorjahres im Hintergrund, damit Heatmap und Vergleich sofort Daten haben
-  const since = Date.UTC(new Date().getUTCFullYear() - 1, 0, 1);
+  // Beim Verbinden nur die letzten 30 Tage; den Rest holt „Verlauf importieren" monatsweise.
+  const since = Date.now() - 30 * 86400000;
   // @ts-ignore EdgeRuntime gibt es nur in Supabase
   EdgeRuntime.waitUntil(syncStrava(db, st.u, since).catch(e => log(db, st.u, 'strava-sync', 'error', { message: String(e) })));
   return backToApp(st.r, 'strava=verbunden');

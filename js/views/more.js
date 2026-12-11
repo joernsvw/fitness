@@ -40,7 +40,8 @@ export async function render(el, rerender) {
     <section class="card">
       <h2>Verbindungen</h2>
       <ul class="list">${connRow('strava', 'Strava')}${connRow('whoop', 'WHOOP')}${connRow('google', 'Google-Sheet-Backup', 8)}</ul>
-      ${conns.length ? '<button class="btn block" data-sync style="margin-top:10px">Jetzt synchronisieren</button>' : ''}
+      ${conns.length ? `<div class="row" style="margin-top:10px;gap:8px"><button class="btn" data-sync style="flex:1">Jetzt synchronisieren</button><button class="btn ghost" data-hist style="flex:1">Verlauf importieren</button></div>
+        <p class="small muted" data-histinfo style="margin:6px 0 0">Verlauf: holt alles ab 1.1.${new Date().getFullYear() - 1} Monat für Monat. Kann ein paar Minuten dauern, App dabei offen lassen.</p>` : ''}
       ${logs.length ? `<details style="margin-top:10px"><summary class="muted small">Protokoll</summary><ul class="list small">${logs.map(l => `<li><span class="main"><div>${esc(LOGNAME[l.kind] || l.kind)}${l.status === 'error' ? ' <span class="error">Fehler</span>' : ''}</div>
         <div class="m">${fmtTs(l.created_at)}${l.detail ? ' · ' + esc(l.status === 'error' ? l.detail.message || '' : Object.entries(l.detail).map(([k, v]) => `${k} ${v}`).join(', ')) : ''}</div></span></li>`).join('')}</ul></details>` : ''}
     </section>
@@ -50,7 +51,7 @@ export async function render(el, rerender) {
       <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
       <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
     </section>
-    <p class="muted small" style="text-align:center">Fitness · Version 0.3</p>`;
+    <p class="muted small" style="text-align:center">Fitness · Version 0.4</p>`;
   const busy = (b, txt) => { b.disabled = true; b.textContent = txt; };
   $$('[data-con]', el).forEach(b => b.onclick = async () => {
     busy(b, '…');
@@ -69,6 +70,16 @@ export async function render(el, rerender) {
       toast(Object.entries(r.result || {}).map(([k, v]) => `${k === 'strava' ? 'Strava' : 'WHOOP'}: ${typeof v === 'number' ? v + ' Einheiten' : v}`).join(' · ') || 'Fertig');
     } catch (e) { toast(e.message); }
     rerender();
+  };
+  const hb = $('[data-hist]', el);
+  if (hb) hb.onclick = async () => {
+    const info = $('[data-histinfo]', el);
+    busy(hb, 'Importiere …'); sb.disabled = true;
+    try {
+      const t = await db.importHistory((i, n, label) => { info.textContent = i < n ? `Monat ${i + 1} von ${n} (${label}) …` : 'Fertig.'; });
+      toast(`Import fertig: ${[t.strava && `Strava ${t.strava}`, t.whoop && `WHOOP ${t.whoop}`].filter(Boolean).join(' · ') || 'keine neuen Einheiten'}`);
+      rerender();
+    } catch (e) { info.innerHTML = `<span class="error">${esc(e.message)}</span> Einfach noch mal starten, schon importierte Monate werden nur aktualisiert.`; hb.disabled = false; hb.textContent = 'Verlauf importieren'; sb.disabled = false; }
   };
   $('[data-inj]', el).onclick = () => injurySheet(null, rerender);
   $$('[data-injury]', el).forEach(b => b.onclick = () => injurySheet(injuries.find(i => String(i.id) === b.dataset.injury), rerender));

@@ -84,5 +84,5 @@ export async function render(el, rerender) {
   };
   $$('[data-a]', el).forEach(b => b.onclick = actions[b.dataset.a]);
   $$('[data-injury]', el).forEach(b => b.onclick = () => injurySheet(injuries.find(i => String(i.id) === b.dataset.injury), rerender));
-  $$('[data-session]', el).forEach(b => b.onclick = () => sessionSheet(todays.find(s => String(s.id) === b.dataset.session), rerender));
+  $$('[data-session]', el).forEach(b => b.onclick = () => sessionSheet(todays.find(s => String(s.id) === b.dataset.session), rerender, todays));
 }

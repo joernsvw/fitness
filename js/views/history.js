@@ -77,7 +77,7 @@ export async function render(el, rerender) {
   });
   $$('[data-y]', el).forEach(b => b.onclick = () => { ui.year += +b.dataset.y; ui.selected = null; rerender(); });
   const bySession = id => sessions.find(s => String(s.id) === id);
-  const bindSessions = root => $$('[data-session]', root).forEach(b => b.onclick = () => sessionSheet(bySession(b.dataset.session), rerender));
+  const bindSessions = root => $$('[data-session]', root).forEach(b => b.onclick = () => { const x = bySession(b.dataset.session); sessionSheet(x, rerender, sessions.filter(o => o.day === x.day)); });
   bindSessions(el);
 
   const showDay = day => {
