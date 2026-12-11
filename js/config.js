@@ -2,8 +2,8 @@
 // Die Supabase-URL und der „publishable"/anon-Key sind für den Browser gedacht.
 // Geschützt wird alles durch Login + Row Level Security in der Datenbank.
 export const config = {
-  supabaseUrl: '',          // z. B. 'https://abcdefgh.supabase.co'
-  supabaseKey: '',          // „Publishable key" (sb_publishable_…) bzw. anon key
+  supabaseUrl: 'https://gipkeigytjuoodhjcuyr.supabase.co',
+  supabaseKey: 'sb_publishable_ynnahPuf0AdE6dLfpFV6QA_V7ZE-ynu',  // öffentlicher Publishable key
   timezone: 'Europe/Berlin',
   year: new Date().getFullYear()
 };
