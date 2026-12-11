@@ -7,7 +7,9 @@ const VIEWS = {
   verlauf: { title: 'Verlauf', load: () => import('./views/history.js') },
   plan: { title: 'Plan', load: () => import('./views/plan.js') },
   coach: { title: 'Coach', load: () => import('./views/coach.js') },
-  mehr: { title: 'Mehr', load: () => import('./views/more.js') }
+  mehr: { title: 'Mehr', load: () => import('./views/more.js') },
+  kraft: { title: 'Krafttraining', tab: 'heute', load: () => import('./views/kraft.js') },
+  fortschritt: { title: 'Kraft-Fortschritt', tab: 'mehr', load: () => import('./views/fortschritt.js') }
 };
 
 async function route() {
@@ -22,7 +24,7 @@ async function route() {
   const key = (location.hash.match(/^#\/(\w+)/) || [])[1];
   const name = VIEWS[key] ? key : 'heute';
   $('#title').textContent = VIEWS[name].title;
-  $$('#tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === name));
+  $$('#tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === (VIEWS[name].tab || name)));
   try {
     const mod = await VIEWS[name].load();
     await mod.render(el, route);

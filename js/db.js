@@ -5,6 +5,9 @@ import { config } from './config.js';
 import { demoData } from './demo.js';
 import { localDay } from './lib/dates.js';
 import { splitActivity, mergeSessions } from './lib/manual.js';
+import { buildSessions } from './lib/merge.js';
+import { DEFAULT_EXERCISES } from './lib/strength.js';
+import { addDays } from './lib/dates.js';
 
 const SUPABASE_JS = 'https://esm.sh/@supabase/supabase-js@2.120.0';
 
@@ -206,4 +209,105 @@ export async function importHistory(onStep, fromDay = `${new Date().getFullYear(
 export async function syncLog(limit = 8) {
   if (state.mode === 'demo') return [];
   return must(await sb.from('sync_log').select('kind, status, detail, created_at').order('created_at', { ascending: false }).limit(limit));
+}
+
+// ---------- Kraft ----------
+// Sätze hängen an einer manuellen Rohaktivität (subtype 'logger'). Die Session entsteht beim
+// Zusammenführen und verbindet sich über die Zeit automatisch mit dem WHOOP-Workout.
+
+export async function exercises() {
+  if (state.mode === 'demo') return demo.strength.exercises;
+  let rows = must(await sb.from('exercises').select('*').eq('archived', false).order('name'));
+  if (!rows.length) {
+    must(await sb.from('exercises').insert(DEFAULT_EXERCISES));
+    rows = must(await sb.from('exercises').select('*').eq('archived', false).order('name'));
+  }
+  return rows;
+}
+export async function addExercise(ex) {
+  if (state.mode === 'demo') { const e = { ...ex, id: `demo-e${Date.now()}` }; demo.strength.exercises.push(e); return e; }
+  return must(await sb.from('exercises').insert(ex).select('*').single());
+}
+
+export async function templates() {
+  if (state.mode === 'demo') return demo.strength.templates;
+  return must(await sb.from('templates').select('id, name, sort, template_exercises(exercise_id, position, target_sets, target_reps)').order('sort'));
+}
+export async function saveTemplate(name, exerciseIds) {
+  const items = exerciseIds.map((exercise_id, position) => ({ exercise_id, position, target_sets: 3 }));
+  if (state.mode === 'demo') { demo.strength.templates.push({ id: `demo-t${Date.now()}`, name, template_exercises: items }); return; }
+  const t = must(await sb.from('templates').insert({ name }).select('id').single());
+  must(await sb.from('template_exercises').insert(items.map(i => ({ ...i, template_id: t.id }))));
+}
+export async function deleteTemplate(id) {
+  if (state.mode === 'demo') { demo.strength.templates = demo.strength.templates.filter(t => t.id !== id); return; }
+  must(await sb.from('templates').delete().eq('id', id));
+}
+
+/** Alle Kraftsätze seit `sinceDay` (für Vorwerte und Fortschritt). */
+export async function strengthSets(sinceDay = addDays(localDay(new Date()), -400)) {
+  if (state.mode === 'demo') return demo.strength.sets.filter(s => s.done_at >= sinceDay);
+  return must(await sb.from('strength_sets').select('id, activity_id, exercise_id, set_no, reps, weight_kg, is_warmup, done_at')
+    .gte('done_at', sinceDay).order('done_at').range(0, 19999));
+}
+
+export async function setsForSession(session) {
+  const ids = (session.activities || []).map(a => a.id);
+  if (state.mode === 'demo') return demo.strength.sets.filter(s => s.activity_id === session.id);
+  if (!ids.length) return [];
+  return must(await sb.from('strength_sets').select('*').in('activity_id', ids).order('done_at'));
+}
+
+/** Sessions eines Tages im Browser neu zusammenführen (wie merge-db.ts in der Edge Function). */
+async function remergeDay(day) {
+  const from = addDays(day, -1), to = addDays(day, 1);
+  const locked = must(await sb.from('sessions').select('id').eq('merge_locked', true).gte('day', from).lte('day', to)).map(s => s.id);
+  const acts = must(await sb.from('activities')
+    .select('id, source, category, subtype, name, start_at, end_at, duration_s, moving_s, distance_m, hr_avg, hr_max, strain, calories, session_id, deleted_at')
+    .gte('start_at', `${from}T00:00:00+01:00`).lt('start_at', `${addDays(to, 1)}T00:00:00+01:00`));
+  const free = acts.filter(a => !a.deleted_at && (!a.session_id || !locked.includes(a.session_id)));
+  must(await sb.from('sessions').delete().eq('merge_locked', false).gte('day', from).lte('day', to));
+  for (const s of buildSessions(free)) {
+    const { activities, sources: _s, ...row } = s;
+    const ins = must(await sb.from('sessions').insert(row).select('id').single());
+    must(await sb.from('activities').update({ session_id: ins.id }).in('id', activities.map(a => a.id)));
+  }
+}
+
+/**
+ * Training speichern. workout = { name, started_at, items: [{ exercise_id, sets: [{ weight_kg, reps, done_at, is_warmup }] }] }
+ * Nur erledigte Sätze (done_at) werden gespeichert.
+ */
+export async function saveWorkout(w) {
+  const sets = w.items.flatMap(it => it.sets.filter(s => s.done_at && s.reps).map((s, i) => ({
+    exercise_id: it.exercise_id, set_no: i + 1, reps: Number(s.reps), weight_kg: s.weight_kg === '' || s.weight_kg == null ? null : Number(s.weight_kg),
+    is_warmup: !!s.is_warmup, done_at: s.done_at
+  })));
+  if (!sets.length) throw new Error('Noch kein Satz abgehakt.');
+  const start = w.started_at, end = new Date(Math.max(Date.now() - 1000, Date.parse(sets.at(-1).done_at))).toISOString();
+  const act = {
+    source: 'manual', category: 'kraft', subtype: 'logger', sport_type: 'Kraft-Logger', name: w.name || 'Krafttraining',
+    start_at: start, end_at: end, duration_s: Math.round((Date.parse(end) - Date.parse(start)) / 1000)
+  };
+  if (state.mode === 'demo') {
+    const id = `demo-${Date.now()}`;
+    demo.sessions.push({ ...act, id, day: localDay(start), sources: ['manual'], activities: [] });
+    demo.strength.sets.push(...sets.map(s => ({ ...s, activity_id: id })));
+    return id;
+  }
+  const a = must(await sb.from('activities').insert(act).select('id').single());
+  must(await sb.from('strength_sets').insert(sets.map(s => ({ ...s, activity_id: a.id }))));
+  await remergeDay(localDay(start));
+  return a.id;
+}
+
+/** Krafttraining (Logger-Aktivität samt Sätzen) löschen. */
+export async function deleteWorkout(activityId, day) {
+  if (state.mode === 'demo') {
+    demo.sessions = demo.sessions.filter(s => s.id !== activityId);
+    demo.strength.sets = demo.strength.sets.filter(s => s.activity_id !== activityId);
+    return;
+  }
+  must(await sb.from('activities').delete().eq('id', activityId));
+  await remergeDay(day);
 }

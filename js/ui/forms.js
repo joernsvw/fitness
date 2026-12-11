@@ -2,6 +2,7 @@
 import { openSheet, toast, esc, $, $$ } from './dom.js';
 import { CATEGORIES, DAY_STATUS, STATUS_KEYS, BODY_PARTS, SIDES, SEVERITY } from '../lib/sports.js';
 import { dayLabel, fmtDuration, fmtKm, localDay, daysBetween } from '../lib/dates.js';
+import { setsSummary } from '../lib/strength.js';
 import * as db from '../db.js';
 
 const statusDot = k => DAY_STATUS[k].color || 'var(--empty)';
@@ -137,6 +138,7 @@ export function sessionSheet(s, onDone, sameDay = []) {
     const canSplit = acts.length > 1;
     el.innerHTML = `
       <ul class="list">${kv.map(([k, v]) => `<li><span class="main muted">${k}</span><span class="r">${esc(v)}</span></li>`).join('')}</ul>
+      ${s.category === 'kraft' ? '<div data-sets></div>' : ''}
       <h3 class="muted small" style="margin:16px 0 4px">Quellen</h3>
       ${acts.length ? `<ul class="list small">${acts.map(a => `<li><span class="main"><div class="t">${esc(SRC[a.source] || a.source)}${a.name ? ': ' + esc(a.name) : a.sport_type ? ': ' + esc(a.sport_type) : ''}</div>
         <div class="m">${new Date(a.start_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${esc(actValues(a))}</div></span>
@@ -160,5 +162,18 @@ export function sessionSheet(s, onDone, sameDay = []) {
     if (un) un.onclick = run(un, () => db.unlockSession(s.id), 'Wird beim nächsten Abgleich neu zusammengeführt');
     const del = $('[data-del]', el);
     if (del) del.onclick = run(del, () => db.deleteSession(s.id), 'Gelöscht');
+    const setsBox = $('[data-sets]', el);
+    if (setsBox) Promise.all([db.setsForSession(s), db.exercises()]).then(([sets, exs]) => {
+      if (!sets.length) { setsBox.innerHTML = '<p class="small muted" style="margin-top:12px">Keine Sätze geloggt. <a href="#/kraft">Kraft-Logger</a></p>'; return; }
+      const name = id => exs.find(e => e.id === id)?.name || '?';
+      const byEx = new Map();
+      sets.forEach(x => { if (!byEx.has(x.exercise_id)) byEx.set(x.exercise_id, []); byEx.get(x.exercise_id).push(x); });
+      const logger = acts.find(a => a.subtype === 'logger');
+      setsBox.innerHTML = `<h3 class="muted small" style="margin:16px 0 4px">Übungen</h3>
+        <ul class="list small">${[...byEx].map(([id, l]) => `<li><span class="main">${esc(name(id))}</span><span class="r">${esc(setsSummary(l))}</span></li>`).join('')}</ul>
+        ${logger || db.state.mode === 'demo' ? '<button class="btn ghost" data-delw style="margin-top:6px">Training löschen</button>' : ''}`;
+      const dw = $('[data-delw]', setsBox);
+      if (dw) dw.onclick = run(dw, () => db.deleteWorkout(logger ? logger.id : s.id, s.day), 'Training gelöscht');
+    }).catch(() => {});
   });
 }

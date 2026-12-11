@@ -19,7 +19,7 @@ export async function render(el, rerender) {
     <section class="card">
       <h2>Bereiche</h2>
       <ul class="list">
-        <li><span class="main"><div class="t">Kraft-Fortschritt</div><div class="m">1RM, Volumen je Muskelgruppe, Bestwerte · Etappe 4</div></span></li>
+        <li><a href="#/fortschritt"><span class="main"><div class="t">Kraft-Fortschritt</div><div class="m">1RM, Sätze je Muskelgruppe, Bestwerte</div></span><span class="r">›</span></a></li>
         <li><a href="https://joernsvw.github.io/Rollentrainer/" target="_blank" rel="noopener"><span class="main"><div class="t">Rolle</div><div class="m">Bis Etappe 7 öffnet das die bisherige Rolle-App</div></span><span class="r">↗</span></a></li>
         <li><span class="main"><div class="t">Trends</div><div class="m">Recovery, HRV, Umfang · ab Etappe 2</div></span></li>
         <li><span class="main"><div class="t">Ernährung</div><div class="m">Platzhalter, kommt später</div></span></li>
@@ -51,7 +51,7 @@ export async function render(el, rerender) {
       <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
       <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
     </section>
-    <p class="muted small" style="text-align:center">Fitness · Version 0.4</p>`;
+    <p class="muted small" style="text-align:center">Fitness · Version 0.5</p>`;
   const busy = (b, txt) => { b.disabled = true; b.textContent = txt; };
   $$('[data-con]', el).forEach(b => b.onclick = async () => {
     busy(b, '…');
