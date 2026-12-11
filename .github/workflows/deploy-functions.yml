@@ -32,8 +32,8 @@ jobs:
           for k in APP_SECRET STRAVA_CLIENT_ID STRAVA_CLIENT_SECRET WHOOP_CLIENT_ID WHOOP_CLIENT_SECRET; do
             if [ -n "${!k}" ]; then args+=("$k=${!k}"); fi
           done
-          if [ ${#args[@]} -gt 0 ]; then supabase secrets set --project-ref "$PROJECT_REF" "${args[@]}"; fi
+          if [ ${#args[@]} -gt 0 ]; then supabase secrets set --yes --project-ref "$PROJECT_REF" "${args[@]}"; fi
       - name: Functions deployen
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: supabase functions deploy --project-ref "$PROJECT_REF" --use-api
+        run: supabase functions deploy --yes --project-ref "$PROJECT_REF" --use-api
