@@ -1,0 +1,10 @@
+{
+  "name": "fitness",
+  "private": true,
+  "type": "module",
+  "description": "Persönliche Fitness-App (PWA). Kein Build-Schritt; package.json nur für Tests.",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "serve": "python3 -m http.server 8080"
+  }
+}
