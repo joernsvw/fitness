@@ -1,0 +1,41 @@
+// Einstieg: Login prüfen, Tabs routen, Service Worker registrieren.
+import * as db from './db.js';
+import { $, $$, esc } from './ui/dom.js';
+
+const VIEWS = {
+  heute: { title: 'Heute', load: () => import('./views/today.js') },
+  verlauf: { title: 'Verlauf', load: () => import('./views/history.js') },
+  plan: { title: 'Plan', load: () => import('./views/plan.js') },
+  coach: { title: 'Coach', load: () => import('./views/coach.js') },
+  mehr: { title: 'Mehr', load: () => import('./views/more.js') }
+};
+
+async function route() {
+  const el = $('#view');
+  if (db.state.mode === 'live' && !db.state.user) {
+    $('#tabbar').hidden = true;
+    $('#title').textContent = '';
+    (await import('./views/login.js')).render(el);
+    return;
+  }
+  $('#tabbar').hidden = false;
+  const key = (location.hash.match(/^#\/(\w+)/) || [])[1];
+  const name = VIEWS[key] ? key : 'heute';
+  $('#title').textContent = VIEWS[name].title;
+  $$('#tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === name));
+  try {
+    const mod = await VIEWS[name].load();
+    await mod.render(el, route);
+  } catch (err) {
+    console.error(err);
+    el.innerHTML = `<section class="card"><h2>Fehler</h2><p class="error">${esc(err.message)}</p><button class="btn" onclick="location.reload()">Neu laden</button></section>`;
+  }
+}
+
+(async () => {
+  await db.init();
+  $('#modeBadge').hidden = db.state.mode !== 'demo';
+  window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
+  route();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
