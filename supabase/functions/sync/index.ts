@@ -4,6 +4,8 @@
 import { admin, env, handle, json, requireUser, log } from '../_shared/env.ts';
 import { syncStrava } from '../_shared/strava.ts';
 import { syncWhoop } from '../_shared/whoop.ts';
+import { remerge } from '../_shared/merge-db.ts';
+import { addDays } from '../_shared/lib/dates.js';
 
 Deno.serve(handle(async req => {
   const db = admin();
@@ -18,6 +20,13 @@ Deno.serve(handle(async req => {
   const since = body.since ? Date.parse(body.since + 'T00:00:00Z') : Date.now() - (body.days || 7) * 86400000;
   const until = body.until ? Date.parse(body.until + 'T00:00:00Z') : undefined;
   const result: Record<string, unknown> = {};
+  // Nur neu zusammenführen (z. B. nach dem Sheet-Import), ohne Strava/WHOOP abzufragen
+  if (body.remerge_only && body.since && body.until && !cron) {
+    const days: string[] = [];
+    for (let d = body.since; d < body.until; d = addDays(d, 1)) days.push(d);
+    result.sessions = await remerge(db, users[0], days);
+    return json({ ok: true, result });
+  }
   for (const u of users) {
     const { data: conns } = await db.from('connections').select('provider').eq('user_id', u);
     const have = new Set((conns || []).map((c: { provider: string }) => c.provider));

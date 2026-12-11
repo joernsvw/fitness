@@ -21,6 +21,14 @@ export async function collectPrompts(today = localDay(new Date())) {
     if ((inj.injury_updates || []).some(u => u.day === today)) continue;
     if (!seen(`inj.${inj.id}.${today}`)) out.push({ type: 'injury', injury: inj, key: `inj.${inj.id}.${today}` });
   }
+  // Coach-Kosten über der Warnschwelle (einmal pro Monat)
+  const month = today.slice(0, 7);
+  if (!seen(`spend.${month}`)) {
+    try {
+      const sp = await db.coachSpend();
+      if (sp.warn) out.push({ type: 'spend', spend: sp, key: `spend.${month}` });
+    } catch { /* Coach noch nicht eingerichtet */ }
+  }
   return out;
 }
 
@@ -47,6 +55,13 @@ export async function runPrompts(onDone) {
         });
         $('[data-sport]', el).onclick = () => { markSeen(p.key); close(); next(); };
         $('[data-later]', el).onclick = () => { markSeen(p.key); close(); next(); };
+      });
+    } else if (p.type === 'spend') {
+      openSheet('Coach-Kosten', (el, close) => {
+        el.classList.add('prompt');
+        el.innerHTML = `<p>Der Coach hat diesen Monat schon <b>${p.spend.month_usd.toFixed(2)} $</b> verbraucht (Warnschwelle ${p.spend.limit} $).</p>
+          <p class="muted small">Stand unter Mehr → Bereiche → Coach-Kosten.</p><button class="btn primary block" data-ok>Verstanden</button>`;
+        $('[data-ok]', el).onclick = () => { markSeen(p.key); close(); next(); };
       });
     } else {
       const i = p.injury;

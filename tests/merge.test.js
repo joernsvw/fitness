@@ -105,3 +105,33 @@ test('Nur WHOOP: Dauer aus WHOOP, keine Distanz', () => {
   assert.equal(s.distance_m, null);
   assert.equal(s.strain, 8);
 });
+
+test('Sheet-Eintrag geht in der WHOOP-Einheit desselben Tages auf und liefert Distanz + Name', () => {
+  const whoop = act({ source: 'whoop', category: 'laufen', start_at: t('17:00'), end_at: t('18:00'), duration_s: 3600, hr_avg: 150 });
+  const shortW = act({ source: 'whoop', category: 'laufen', start_at: t('07:00'), end_at: t('07:20'), duration_s: 1200 });
+  const sheet = act({ source: 'sheet', category: 'laufen', name: 'Lauf - Zone 2', start_at: t('12:00'), end_at: t('12:55'), duration_s: 3300, distance_m: 10040 });
+  const ss = buildSessions([whoop, shortW, sheet]);
+  assert.equal(ss.length, 2);
+  const big = ss.find(s => s.sources.includes('sheet'));
+  assert.equal(big.distance_m, 10040);
+  assert.equal(big.hr_avg, 150);
+  assert.equal(big.title, 'Lauf - Zone 2');
+  assert.equal(big.category, 'laufen');
+});
+
+test('Sheet ohne passende Daten bleibt eigene Einheit, Kombination entfällt bei echten Daten', () => {
+  const sheetRun = act({ source: 'sheet', category: 'laufen', name: 'Laufen', start_at: t('12:00'), end_at: t('12:50'), distance_m: 8000 });
+  assert.equal(buildSessions([sheetRun]).length, 1);
+  const kombi = act({ source: 'sheet', category: 'sonstiges', subtype: 'kombination', name: 'Kombination', start_at: t('12:00'), end_at: t('13:20') });
+  const ride = act({ source: 'whoop', category: 'rad', start_at: t('09:00'), end_at: t('10:00') });
+  assert.deepEqual(buildSessions([kombi, ride]).map(s => s.category), ['rad']);
+  assert.deepEqual(buildSessions([kombi]).map(s => s.category), ['sonstiges']);
+});
+
+test('Sheet-Platzhalterzeit verschiebt die Session nicht', () => {
+  const whoop = act({ source: 'whoop', category: 'laufen', start_at: t('17:00'), end_at: t('18:00'), duration_s: 3600 });
+  const sheet = act({ source: 'sheet', category: 'laufen', start_at: t('12:00'), end_at: t('12:55'), duration_s: 3300, distance_m: 10040 });
+  const [s] = buildSessions([whoop, sheet]);
+  assert.equal(s.start_at, new Date(t('17:00')).toISOString());
+  assert.equal(s.duration_s, 3300);
+});

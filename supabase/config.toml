@@ -12,3 +12,5 @@ verify_jwt = false
 verify_jwt = false
 [functions.sync]
 verify_jwt = false
+[functions.coach]
+verify_jwt = false
