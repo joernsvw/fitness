@@ -36,6 +36,7 @@ async function route() {
   await db.init();
   $('#modeBadge').hidden = db.state.mode !== 'demo';
   window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
-  route();
+  await route();
+  if (db.state.user) import('./ui/prompts.js').then(m => m.runPrompts(route));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

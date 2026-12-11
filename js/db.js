@@ -60,25 +60,6 @@ export async function statuses(from, to) {
   return must(await sb.from('day_status').select('day, status, note').gte('day', from).lte('day', to));
 }
 
-/** Manuelle Einheit: Rohaktivität (source = manual) + eigene Session. */
-export async function addManual({ day, time = '12:00', category, minutes, km, title }) {
-  const start = new Date(`${day}T${time}:00`);
-  const end = new Date(start.getTime() + minutes * 60000);
-  const base = {
-    category, day, start_at: start.toISOString(), end_at: end.toISOString(), title: title || null,
-    duration_s: Math.round(minutes * 60), distance_m: km ? Math.round(km * 1000) : null
-  };
-  if (state.mode === 'demo') {
-    demo.sessions.push({ ...base, id: `demo-${Date.now()}`, sources: ['manual'], activities: [] });
-    demo.statuses = demo.statuses.filter(s => s.day !== day);
-    return;
-  }
-  const session = must(await sb.from('sessions').insert(base).select('id').single());
-  const { day: _d, ...act } = base;
-  must(await sb.from('activities').insert({ ...act, name: title || null, moving_s: base.duration_s, source: 'manual', session_id: session.id }));
-  await sb.from('day_status').delete().eq('day', day);
-}
-
 export async function deleteSession(id) {
   if (state.mode === 'demo') { demo.sessions = demo.sessions.filter(s => s.id !== id); return; }
   // Nur manuelle Einträge löschen; Strava/WHOOP-Einheiten kommen sonst beim nächsten Sync wieder.
@@ -86,24 +67,55 @@ export async function deleteSession(id) {
   must(await sb.from('sessions').delete().eq('id', id));
 }
 
-export async function setStatus(day, status) {
+/** Tageseintrag: Status (optional) + Notiz. Beides leer → Eintrag löschen. */
+export async function setDay(day, status, note) {
+  note = note?.trim() || null;
   if (state.mode === 'demo') {
     demo.statuses = demo.statuses.filter(s => s.day !== day);
-    if (status) demo.statuses.push({ day, status });
+    if (status || note) demo.statuses.push({ day, status, note });
     return;
   }
-  if (!status) return must(await sb.from('day_status').delete().eq('day', day));
-  must(await sb.from('day_status').upsert({ day, status }, { onConflict: 'user_id,day' }));
+  if (!status && !note) return must(await sb.from('day_status').delete().eq('day', day));
+  must(await sb.from('day_status').upsert({ day, status: status || null, note }, { onConflict: 'user_id,day' }));
 }
 
-// ---------- Journal ----------
-export async function addJournal(entry) {
-  if (state.mode === 'demo') { demo.journal.unshift({ ...entry, id: `demo-j${Date.now()}` }); return; }
-  must(await sb.from('journal_entries').insert(entry));
+// ---------- Verletzungen ----------
+export async function injuries() {
+  if (state.mode === 'demo') return demo.injuries.slice().sort((a, b) => b.start_day.localeCompare(a.start_day));
+  return must(await sb.from('injuries').select('*, injury_updates(day, trend, severity, note)').order('start_day', { ascending: false }).limit(100));
 }
-export async function journal(limit = 30) {
-  if (state.mode === 'demo') return demo.journal.slice(0, limit);
-  return must(await sb.from('journal_entries').select('*').order('day', { ascending: false }).order('created_at', { ascending: false }).limit(limit));
+export async function addInjury(inj) {
+  if (state.mode === 'demo') { demo.injuries.push({ ...inj, id: `demo-i${Date.now()}`, end_day: null, injury_updates: [] }); return; }
+  must(await sb.from('injuries').insert(inj));
+}
+export async function updateInjury(id, fields) {
+  if (state.mode === 'demo') { Object.assign(demo.injuries.find(i => i.id === id), fields); return; }
+  must(await sb.from('injuries').update(fields).eq('id', id));
+}
+export async function deleteInjury(id) {
+  if (state.mode === 'demo') { demo.injuries = demo.injuries.filter(i => i.id !== id); return; }
+  must(await sb.from('injuries').delete().eq('id', id));
+}
+/** Check-in: besser / gleich / schlechter / abgeheilt */
+export async function injuryCheckin(injury, day, trend, severity) {
+  const upd = { injury_id: injury.id, day, trend, severity: severity ?? null };
+  if (state.mode === 'demo') {
+    injury.injury_updates = (injury.injury_updates || []).filter(u => u.day !== day).concat(upd);
+    if (severity) injury.severity = severity;
+    if (trend === 'abgeheilt') injury.end_day = day;
+    return;
+  }
+  must(await sb.from('injury_updates').upsert(upd, { onConflict: 'injury_id,day' }));
+  const fields = {};
+  if (severity) fields.severity = severity;
+  if (trend === 'abgeheilt') fields.end_day = day;
+  if (Object.keys(fields).length) await updateInjury(injury.id, fields);
+}
+
+// ---------- Notizen (Tageseinträge mit Text) ----------
+export async function notes(limit = 30) {
+  if (state.mode === 'demo') return demo.statuses.filter(s => s.note).sort((a, b) => b.day.localeCompare(a.day)).slice(0, limit);
+  return must(await sb.from('day_status').select('day, status, note').not('note', 'is', null).order('day', { ascending: false }).limit(limit));
 }
 
 // ---------- Recovery & Verbindungen ----------

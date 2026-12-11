@@ -10,7 +10,7 @@ Stand: 11.12.2026 · Ziel: produktiv ab 01.01.2027 · Nutzer: nur Jörn
 | **training** | Tätigkeiten Laufen, Fahrrad, Schwimmen, Fußball, Kombination, Anderer Sport, Nichts, Krank, Kater; pro Sportart km + Zeit; Kraft als Dauer | „Kombination" wird nicht mehr eingegeben, sondern ergibt sich automatisch, wenn ein Tag mehrere Sportarten hat (nur noch im Sheet-Backup sichtbar) | Google-Apps-Script-URL, manueller Sync-Knopf, Import-Modal (Strava/WHOOP kommen automatisch per Webhook) |
 | **Sheet „Sport 2026"** | Monatsblöcke Datum / Tätigkeit / km / Zeit, Monatssummen je Sportart, Wochenkalender | Monatssummen und Wochenkalender werden zur Verlauf-Ansicht (Heatmap + Kennzahlen) | nichts; das Sheet läuft als Backup „Sport 2027" weiter |
 
-„Nichts", „Krank", „Kater" bleiben als **Tagesstatus** (`day_status`) erhalten: Sie zählen als Ruhetag, sind aber getrennt auswertbar.
+**Tagesstatus** (`day_status`, mit optionaler Notiz): Ruhetag, Krank, Kater, Daydrinking, Ausgebucht (ganzen Tag verplant, keine Chance auf Cardio). Zählt als Ruhetag, wenn kein Sport lief; „Ausgebucht" kann auch neben einer Mini-Einheit stehen. Statt Journal mit Stimmung/Energie gibt es **Verletzungen** (`injuries`, `injury_updates`) mit täglichem Check-in per Pop-up. Manuelles Eintragen von Einheiten entfällt (alles kommt per Sync).
 
 > Offen: `docs/sport-2026.csv` liegt noch nicht im Repo. Das Sheet ist nur über Jörns angemeldeten Browser lesbar. Für Etappe 8 (Historien-Import) brauche ich den CSV-Export der Tabs „Sport 2026", „Laufen 2025", „Fahrrad 2025". Das Repo ist öffentlich, deshalb kommt der Export **nicht** ins Repo, sondern wird einmalig direkt in Supabase importiert.
 
@@ -45,7 +45,8 @@ Alle Tabellen haben `user_id uuid default auth.uid()` und RLS `user_id = auth.ui
 | `exercises` | Übungskatalog | `name`, `muscle_groups text[]`, `equipment`, `is_bodyweight` |
 | `templates`, `template_exercises` | Workout-Vorlagen | Reihenfolge, Ziel-Sätze/-Wdh. |
 | `strength_sets` | Kraftsätze | `session_id`, `exercise_id`, `set_no`, `reps`, `weight_kg`, `rpe`, `done_at`, `source` (manual/strava/whoop) |
-| `journal_entries` | Journal | `day`, `text`, `mood`/`energy`/`sleep_feel` (1–5), `tags text[]`, `nutrition_note` |
+| `injuries`, `injury_updates` | Verletzungen + Check-ins | `body_part`, `side`, `severity` (1–3), `start_day`, `end_day`; Check-in `trend` (besser/gleich/schlechter/abgeheilt) |
+| `journal_entries` | Freitext für den Coach (später) | `day`, `text`, `tags` |
 | `plans`, `planned_sessions` | Trainingsplan | `day`, `category`, `kind` (fixed = Fußballtermin, flexible), `title`, `intensity`, `status` (geplant/erledigt/abgesagt/verschoben), `session_id`, `recurrence_id` |
 | `recurring_events` | wiederkehrende Fußballtermine | `weekday`, `time`, `kind` (training/spiel), `valid_from`, `valid_to` |
 | `recovery_daily` | WHOOP Recovery | `day`, `recovery_score`, `hrv_ms`, `rhr`, `sleep_performance`, `sleep_hours`, `day_strain` |
@@ -75,7 +76,7 @@ Kategorien: **Kraft, Laufen, Fußball, Rad, Schwimmen, Sonstiges**.
 
 ## Screens (Bottom-Tab-Bar)
 
-1. **Heute** – Ring „Tag erledigt?", geplante Einheit, letzte Recovery, Serie, „Ruhetage 2027", Schnellaktionen (Kraft starten, Journal, Einheit eintragen, Tagesstatus).
+1. **Heute** – Ring „Tag erledigt?", geplante Einheit, letzte Recovery, Serie, „Ruhetage 2027", Kraft starten, Tag eintragen, aktive Verletzungen. Beim Öffnen Pop-ups: fehlende Tage nachtragen, Verletzungs-Check-in.
 2. **Verlauf** – Jahres-Heatmap (Farbe je Sportart, geteilte Felder bei mehreren), Filter-Chips (Kraft, Cardio gesamt, Laufen, Fußball, Rad, Schwimmen), Kennzahlen (aktive Tage, **Ruhetage groß**, längste/aktuelle Serie, Tage je Sportart, Wochen-/Monatsumfang), Feed, Detail mit Quellen.
 3. **Plan** – Woche mit festen Fußballterminen + flexiblen Einheiten, „Woche neu planen" (Claude), Plan vs. Ist.
 4. **Coach** – Chat mit Claude (Streaming), Tool-Aufrufe, Vorschläge zum Bestätigen.

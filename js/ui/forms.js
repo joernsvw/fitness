@@ -1,89 +1,100 @@
-// Eingabe-Sheets: Einheit eintragen, Tagesstatus, Journal, Session-Details.
+// Eingabe-Sheets: Tag eintragen (Status + Notiz), Verletzungen, Session-Details.
 import { openSheet, toast, esc, $, $$ } from './dom.js';
-import { CATEGORIES, CATEGORY_KEYS, DAY_STATUS } from '../lib/sports.js';
-import { dayLabel, fmtDuration, fmtKm } from '../lib/dates.js';
+import { CATEGORIES, DAY_STATUS, STATUS_KEYS, BODY_PARTS, SIDES, SEVERITY } from '../lib/sports.js';
+import { dayLabel, fmtDuration, fmtKm, localDay, daysBetween } from '../lib/dates.js';
 import * as db from '../db.js';
 
-const catOptions = sel => CATEGORY_KEYS.map(c => `<option value="${c}"${c === sel ? ' selected' : ''}>${CATEGORIES[c].label}</option>`).join('');
+const statusDot = k => DAY_STATUS[k].color || 'var(--empty)';
 
-export function manualEntrySheet(day, onDone, category = 'laufen') {
-  openSheet('Einheit eintragen', (el, close) => {
-    el.innerHTML = `
-      <form>
-        <div class="grid2">
-          <label class="field"><span>Datum</span><input type="date" name="day" value="${day}" required></label>
-          <label class="field"><span>Uhrzeit</span><input type="time" name="time" value="12:00"></label>
-        </div>
-        <label class="field"><span>Sportart</span><select name="category">${catOptions(category)}</select></label>
-        <div class="grid2">
-          <label class="field"><span>Dauer (min)</span><input type="number" name="minutes" min="1" max="1440" inputmode="numeric" required></label>
-          <label class="field km"><span>Distanz (km)</span><input type="number" name="km" min="0" step="0.01" inputmode="decimal"></label>
-        </div>
-        <label class="field"><span>Titel (optional)</span><input type="text" name="title" maxlength="120" placeholder="z. B. Z2, Training, Push"></label>
-        <p class="small muted">Strava und WHOOP kommen später automatisch. Doppelte Einheiten führt die App zusammen.</p>
-        <button class="btn primary block">Speichern</button>
-        <p class="error small" role="alert"></p>
-      </form>`;
-    const f = $('form', el);
-    const toggleKm = () => { $('.km', el).hidden = f.category.value === 'kraft'; };
-    f.category.onchange = toggleKm; toggleKm();
-    f.onsubmit = async e => {
-      e.preventDefault();
-      try {
-        await db.addManual({ day: f.day.value, time: f.time.value || '12:00', category: f.category.value, minutes: +f.minutes.value, km: f.km.value ? +f.km.value : null, title: f.title.value.trim() });
-        close(); toast('Gespeichert'); onDone?.();
-      } catch (err) { $('.error', el).textContent = err.message; }
-    };
+/** Status-Chips; `current` ist vorausgewählt. Gibt einen Getter für die Auswahl zurück. */
+function statusPicker(root, current) {
+  let sel = current || null;
+  root.innerHTML = `<div class="statusgrid">${STATUS_KEYS.map(k => `
+    <button type="button" data-s="${k}" aria-pressed="${k === sel}">
+      <span class="dot" style="background:${statusDot(k)}"></span><b>${DAY_STATUS[k].label}</b><small>${DAY_STATUS[k].hint}</small>
+    </button>`).join('')}</div>`;
+  $$('[data-s]', root).forEach(b => b.onclick = () => {
+    sel = sel === b.dataset.s ? null : b.dataset.s;
+    $$('[data-s]', root).forEach(x => x.setAttribute('aria-pressed', x.dataset.s === sel));
   });
+  return () => sel;
 }
 
-export function statusSheet(day, current, onDone) {
-  openSheet(`Tagesstatus, ${dayLabel(day)}`, (el, close) => {
-    el.innerHTML = `
-      <p class="muted small">Für Tage ohne Sport. Zählt als Ruhetag, wird aber getrennt ausgewertet.</p>
-      <div class="seg" style="margin-bottom:14px">${Object.entries(DAY_STATUS).map(([k, v]) => `<button data-s="${k}" aria-pressed="${k === current}">${v.label}</button>`).join('')}</div>
-      ${current ? '<button class="btn ghost block" data-s="">Status entfernen</button>' : ''}`;
-    $$('[data-s]', el).forEach(b => b.onclick = async () => {
-      await db.setStatus(day, b.dataset.s || null);
-      close(); toast(b.dataset.s ? `${DAY_STATUS[b.dataset.s].label} eingetragen` : 'Status entfernt'); onDone?.();
-    });
-  });
-}
-
-const scale = (name, label) => `<div class="field"><span class="muted small">${label}</span>
-  <div class="scale" data-name="${name}">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-v="${n}" aria-pressed="false">${n}</button>`).join('')}</div></div>`;
-
-export function journalSheet(day, onDone) {
-  openSheet('Journal', (el, close) => {
+/** Tag eintragen: Status (optional) + Notiz, dazu Abkürzung zu „Verletzung". */
+export function dayEntrySheet(day, current, onDone) {
+  openSheet(`${dayLabel(day, true)}`, (el, close) => {
     el.innerHTML = `
       <form>
-        <label class="field"><span>Datum</span><input type="date" name="day" value="${day}" required></label>
-        <label class="field"><span>Wie war der Tag?</span><textarea name="text" placeholder="Training, Körpergefühl, Stress, Essen …"></textarea></label>
-        ${scale('mood', 'Stimmung')}${scale('energy', 'Energie')}${scale('sleep_feel', 'Schlafgefühl')}
-        <label class="field" style="margin-top:12px"><span>Tags (mit Komma getrennt)</span><input type="text" name="tags" placeholder="krank, Stress, Party"></label>
-        <label class="field"><span>Ernährung (optional)</span><input type="text" name="nutrition" placeholder="z. B. viel Eiweiß, wenig getrunken"></label>
+        <p class="muted small" style="margin-top:0">Warum kein (oder kaum) Sport? Tippe nochmal, um abzuwählen.</p>
+        <div class="picker"></div>
+        <label class="field" style="margin-top:12px"><span>Notiz (optional)</span><input type="text" name="note" maxlength="300" value="${esc(current?.note || '')}" placeholder="z. B. Hochzeit, nur Liegestütze"></label>
         <button class="btn primary block">Speichern</button>
+        <button type="button" class="btn ghost block" data-inj style="margin-top:8px">Verletzung eintragen</button>
         <p class="error small" role="alert"></p>
       </form>`;
-    const vals = {};
-    $$('.scale', el).forEach(s => s.onclick = e => {
-      const b = e.target.closest('button'); if (!b) return;
-      vals[s.dataset.name] = +b.dataset.v;
-      $$('button', s).forEach(x => x.setAttribute('aria-pressed', x === b));
-    });
+    const get = statusPicker($('.picker', el), current?.status);
     const f = $('form', el);
     f.onsubmit = async e => {
       e.preventDefault();
       try {
-        await db.addJournal({
-          day: f.day.value, text: f.text.value.trim() || null, ...vals,
-          tags: f.tags.value.split(',').map(t => t.trim()).filter(Boolean),
-          nutrition_note: f.nutrition.value.trim() || null
-        });
-        close(); toast('Journal gespeichert'); onDone?.();
+        await db.setDay(day, get(), f.note.value);
+        close(); toast(get() ? `${DAY_STATUS[get()].label} eingetragen` : 'Gespeichert'); onDone?.();
       } catch (err) { $('.error', el).textContent = err.message; }
     };
+    $('[data-inj]', el).onclick = () => { close(); injurySheet(null, onDone, day); };
   });
+}
+
+const chips = (name, options, sel) => `<div class="chipset" data-name="${name}">${options.map(([v, l]) =>
+  `<button type="button" class="chip" data-v="${esc(v)}" aria-pressed="${String(v) === String(sel)}">${esc(l)}</button>`).join('')}</div>`;
+const bindChips = (root, vals) => $$('.chipset', root).forEach(set => set.onclick = e => {
+  const b = e.target.closest('[data-v]'); if (!b) return;
+  vals[set.dataset.name] = b.dataset.v;
+  $$('[data-v]', set).forEach(x => x.setAttribute('aria-pressed', x === b));
+});
+
+/** Neue Verletzung oder bestehende bearbeiten. */
+export function injurySheet(injury, onDone, day = localDay(new Date())) {
+  openSheet(injury ? 'Verletzung bearbeiten' : 'Neue Verletzung', (el, close) => {
+    const vals = { body_part: injury?.body_part || null, side: injury?.side || null, severity: String(injury?.severity || 1) };
+    el.innerHTML = `
+      <form>
+        <div class="field"><span class="muted small">Wo?</span>${chips('body_part', BODY_PARTS.map(p => [p, p]), vals.body_part)}</div>
+        <div class="field"><span class="muted small">Seite</span>${chips('side', Object.entries(SIDES), vals.side)}</div>
+        <div class="field"><span class="muted small">Wie schlimm?</span>${chips('severity', Object.entries(SEVERITY), vals.severity)}</div>
+        <label class="field"><span>Seit</span><input type="date" name="start" value="${injury?.start_day || day}" required></label>
+        <label class="field"><span>Notiz</span><input type="text" name="note" maxlength="300" value="${esc(injury?.note || '')}" placeholder="z. B. zieht beim Antritt"></label>
+        <button class="btn primary block">Speichern</button>
+        ${injury ? `<div class="row" style="margin-top:8px">${injury.end_day ? '<button type="button" class="btn ghost" data-reopen>Wieder aktiv</button>' : '<button type="button" class="btn ghost" data-heal>Abgeheilt</button>'}<button type="button" class="btn danger" data-del>Löschen</button></div>` : ''}
+        <p class="error small" role="alert"></p>
+      </form>`;
+    bindChips(el, vals);
+    const f = $('form', el);
+    f.onsubmit = async e => {
+      e.preventDefault();
+      if (!vals.body_part) { $('.error', el).textContent = 'Bitte eine Körperstelle wählen.'; return; }
+      const data = { body_part: vals.body_part, side: vals.side, severity: +vals.severity, start_day: f.start.value, note: f.note.value.trim() || null };
+      try {
+        if (injury) await db.updateInjury(injury.id, data); else await db.addInjury(data);
+        close(); toast('Verletzung gespeichert'); onDone?.();
+      } catch (err) { $('.error', el).textContent = err.message; }
+    };
+    const act = (sel, fn, msg) => { const b = $(sel, el); if (b) b.onclick = async () => { await fn(); close(); toast(msg); onDone?.(); }; };
+    act('[data-heal]', () => db.injuryCheckin(injury, localDay(new Date()), 'abgeheilt'), 'Gute Besserung gehabt 💪');
+    act('[data-reopen]', () => db.updateInjury(injury.id, { end_day: null }), 'Wieder aktiv');
+    act('[data-del]', () => db.deleteInjury(injury.id), 'Gelöscht');
+  });
+}
+
+export const injuryName = i => `${i.body_part}${i.side ? ' ' + i.side : ''}`;
+export function injuryLine(i, today = localDay(new Date())) {
+  const days = daysBetween(i.start_day, i.end_day || today) + 1;
+  const last = (i.injury_updates || []).slice().sort((a, b) => b.day.localeCompare(a.day))[0];
+  return `<li><button class="link" data-injury="${esc(i.id)}">
+    <span class="bar" style="background:${i.end_day ? 'var(--line)' : ['', '#E8C35A', '#E0975F', '#D9605F'][i.severity]}"></span>
+    <span class="main"><div class="t">${esc(injuryName(i))}</div>
+      <div class="m">${i.end_day ? `abgeheilt, ${days} Tage` : `seit ${dayLabel(i.start_day)} · Tag ${days} · ${SEVERITY[i.severity]}`}${last && !i.end_day ? ` · zuletzt ${last.trend}` : ''}${i.note ? ' · ' + esc(i.note) : ''}</div></span>
+    <span class="r small">${i.end_day ? '✓' : '›'}</span></button></li>`;
 }
 
 const SRC = { strava: 'Strava', whoop: 'WHOOP', manual: 'Manuell', rolle: 'Rolle', sheet: 'Sheet' };

@@ -1,10 +1,11 @@
 import { esc, $, $$ } from '../ui/dom.js';
-import { journalSheet } from '../ui/forms.js';
+import { injurySheet, injuryLine, dayEntrySheet } from '../ui/forms.js';
+import { DAY_STATUS } from '../lib/sports.js';
 import { dayLabel, localDay } from '../lib/dates.js';
 import * as db from '../db.js';
 
 export async function render(el, rerender) {
-  const [conns, journal] = await Promise.all([db.connections().catch(() => []), db.journal(10)]);
+  const [conns, injuries, notes] = await Promise.all([db.connections().catch(() => []), db.injuries(), db.notes(15)]);
   const conn = p => conns.find(c => c.provider === p);
   const connRow = (p, label, stage) => {
     const c = conn(p);
@@ -23,9 +24,14 @@ export async function render(el, rerender) {
     </section>
 
     <section class="card">
-      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Journal</h2><button class="btn ghost" data-j>Neu</button></div>
-      <ul class="list">${journal.map(j => `<li><span class="main"><div class="t">${esc(j.text || '(ohne Text)')}</div>
-        <div class="m">${dayLabel(j.day)}${j.mood ? ` · Stimmung ${j.mood}` : ''}${j.energy ? ` · Energie ${j.energy}` : ''}${(j.tags || []).length ? ' · ' + j.tags.map(esc).join(', ') : ''}</div></span></li>`).join('') || '<li class="muted">Noch keine Einträge.</li>'}</ul>
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Verletzungen</h2><button class="btn ghost" data-inj>Neu</button></div>
+      <ul class="list">${injuries.map(i => injuryLine(i)).join('') || '<li class="muted">Noch keine Verletzungen eingetragen.</li>'}</ul>
+    </section>
+
+    <section class="card">
+      <h2>Notizen</h2>
+      <ul class="list">${notes.map(n => `<li><button class="link" data-day="${n.day}"><span class="main"><div class="t">${esc(n.note)}</div>
+        <div class="m">${dayLabel(n.day)}${n.status ? ' · ' + DAY_STATUS[n.status].label : ''}</div></span></button></li>`).join('') || '<li class="muted">Notizen schreibst du beim Eintragen eines Tages.</li>'}</ul>
     </section>
 
     <section class="card">
@@ -38,7 +44,9 @@ export async function render(el, rerender) {
       <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
       <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
     </section>
-    <p class="muted small" style="text-align:center">Fitness · Version 0.1 (Etappe 1)</p>`;
-  $('[data-j]', el).onclick = () => journalSheet(localDay(new Date()), rerender);
+    <p class="muted small" style="text-align:center">Fitness · Version 0.2</p>`;
+  $('[data-inj]', el).onclick = () => injurySheet(null, rerender);
+  $$('[data-injury]', el).forEach(b => b.onclick = () => injurySheet(injuries.find(i => String(i.id) === b.dataset.injury), rerender));
+  $$('[data-day]', el).forEach(b => b.onclick = () => dayEntrySheet(b.dataset.day, notes.find(n => n.day === b.dataset.day), rerender));
   $('[data-out]', el).onclick = () => db.isConfigured() || db.state.mode !== 'demo' ? db.signOut() : null;
 }

@@ -1,9 +1,9 @@
 import { esc, $, $$ } from '../ui/dom.js';
-import { CATEGORIES, FILTERS, CATEGORY_KEYS, DAY_STATUS } from '../lib/sports.js';
+import { CATEGORIES, FILTERS, CATEGORY_KEYS, DAY_STATUS, STATUS_KEYS } from '../lib/sports.js';
 import { buildDayMap, computeStats, filterCategories, weeklyVolume } from '../lib/stats.js';
 import { dayLabel, localDay, fmtDuration, fmtKm, parseDay } from '../lib/dates.js';
 import { heatmapSvg, legendHtml, columnX } from '../ui/heatmap.js';
-import { sessionLine, sessionSheet, manualEntrySheet, statusSheet } from '../ui/forms.js';
+import { sessionLine, sessionSheet, dayEntrySheet } from '../ui/forms.js';
 import * as db from '../db.js';
 import { config } from '../config.js';
 
@@ -43,7 +43,7 @@ export async function render(el, rerender) {
 
     <div class="kpis" style="margin-bottom:14px">
       <div class="kpi hero alert"><div><div class="l">Ruhetage</div><div class="v">${st.rest.total}</div></div>
-        <div class="l" style="text-align:right">ohne Grund ${st.rest.ohne + st.rest.nichts} · krank ${st.rest.krank} · Kater ${st.rest.kater}<br>von ${st.days} Tagen</div></div>
+        <div class="l" style="text-align:right">${[['ohne Grund', st.rest.ohne + st.rest.nichts], ...STATUS_KEYS.filter(k => k !== 'nichts').map(k => [DAY_STATUS[k].label, st.statusDays[k]])].filter(([, n]) => n).map(([l, n]) => `${l} ${n}`).join(' · ')}<br>von ${st.days} Tagen</div></div>
       <div class="kpi"><div class="v">${filterOn ? st.matching : st.active}</div><div class="l">${filterOn ? 'Tage mit Auswahl' : 'Aktive Tage'}</div></div>
       <div class="kpi"><div class="v">${filterOn ? st.longestMatch : st.longestStreak}</div><div class="l">Längste Serie</div></div>
       <div class="kpi"><div class="v">${st.currentStreak}</div><div class="l">Aktuelle Serie</div></div>
@@ -85,12 +85,12 @@ export async function render(el, rerender) {
     const d = map.get(day);
     $('#dayDetail', el).innerHTML = `
       <h3 style="margin-top:14px">${dayLabel(day, true)}${d?.status ? ` · ${DAY_STATUS[d.status].label}` : ''}</h3>
+      ${d?.note ? `<p class="small" style="margin:0 0 6px">${esc(d.note)}</p>` : ''}
       ${list.length ? `<ul class="list">${list.map(sessionLine).join('')}</ul>` : '<p class="muted small">Ruhetag.</p>'}
-      ${day <= today ? `<div class="row"><button class="btn ghost" data-add>Einheit eintragen</button><button class="btn ghost" data-st>Tagesstatus</button></div>` : ''}`;
+      ${day <= today ? `<button class="btn ghost" data-st>${d?.status || d?.note ? 'Tag bearbeiten' : 'Tag eintragen'}</button>` : ''}`;
     bindSessions($('#dayDetail', el));
-    const add = $('[data-add]', el), stb = $('[data-st]', el);
-    if (add) add.onclick = () => manualEntrySheet(day, rerender);
-    if (stb) stb.onclick = () => statusSheet(day, d?.status || null, rerender);
+    const stb = $('[data-st]', el);
+    if (stb) stb.onclick = () => dayEntrySheet(day, d, rerender);
   };
   $('.heat', el).addEventListener('click', e => {
     const day = e.target.dataset?.day; if (!day) return;

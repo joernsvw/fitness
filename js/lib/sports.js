@@ -22,12 +22,24 @@ export const FILTERS = [
   { key: 'schwimmen', label: 'Schwimmen', cats: ['schwimmen'] }
 ];
 
-/** Tagesstatus ohne Sport (aus dem alten Sheet: Nix/Nichts, Krank, Kater). */
+/**
+ * Tagesstatus. Sagt, warum an einem Tag kein (oder kaum) Sport lief.
+ * „ausgebucht" und „daydrinking" können auch neben einer Mini-Einheit stehen (ein paar Liegestütze):
+ * dann zählt der Tag als aktiv, ist aber als „keine Chance auf Cardio" markiert.
+ */
 export const DAY_STATUS = {
-  nichts: { label: 'Nichts' },
-  krank: { label: 'Krank' },
-  kater: { label: 'Kater' }
+  nichts:      { label: 'Ruhetag',     color: null,      hint: 'Bewusst frei' },
+  krank:       { label: 'Krank',       color: '#6b4a44', hint: 'Krank oder angeschlagen' },
+  kater:       { label: 'Kater',       color: '#5c5238', hint: 'Abend davor zu lang' },
+  daydrinking: { label: 'Daydrinking', color: '#5e4363', hint: 'Ab mittags (oder früher) unterwegs' },
+  ausgebucht:  { label: 'Ausgebucht',  color: '#3e5068', hint: 'Ganzen Tag verplant, keine Chance auf Cardio' }
 };
+export const STATUS_KEYS = Object.keys(DAY_STATUS);
+
+/** Verletzungen: Körperstellen und Schweregrade */
+export const BODY_PARTS = ['Knie', 'Wade', 'Oberschenkel', 'Achilles', 'Sprunggelenk', 'Fuß', 'Leiste', 'Hüfte', 'Rücken', 'Schulter', 'Sonstiges'];
+export const SIDES = { links: 'links', rechts: 'rechts', beide: 'beide' };
+export const SEVERITY = { 1: 'leicht', 2: 'mittel', 3: 'stark' };
 
 const STRAVA = {
   Run: 'laufen', TrailRun: 'laufen', VirtualRun: 'laufen',
@@ -95,6 +107,8 @@ export function categorizeSheet(taetigkeit) {
   if (t === 'nix' || t.startsWith('nicht')) return { status: 'nichts' };
   if (t.startsWith('krank')) return { status: 'krank' };
   if (t.startsWith('kater')) return { status: 'kater' };
+  if (t.startsWith('daydrink')) return { status: 'daydrinking' };
+  if (t.startsWith('ausgebucht')) return { status: 'ausgebucht' };
   return null;
 }
 
@@ -104,6 +118,6 @@ export function sheetActivity(categories, status) {
   const cardio = [...new Set(categories)].filter(c => c !== 'kraft');
   if (cardio.length > 1) return 'Kombination';
   if (cardio.length === 1) return SHEET_NAMES[cardio[0]];
-  if (status) return { nichts: 'Nix', krank: 'Krank', kater: 'Kater' }[status];
+  if (status) return { nichts: 'Nix', krank: 'Krank', kater: 'Kater', daydrinking: 'Daydrinking', ausgebucht: 'Ausgebucht' }[status];
   return '';
 }
