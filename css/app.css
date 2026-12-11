@@ -162,3 +162,21 @@ dialog.sheet .x { background: none; border: 0; color: var(--muted); font-size: 1
 .prompt h2 { margin-bottom: 6px; }
 .prompt .trend { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; }
 .prompt .trend button { border: 1px solid var(--line); background: transparent; border-radius: 10px; padding: 10px 4px; }
+
+/* ---------- Kraft-Logger ---------- */
+.restbar { position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  background: var(--c-kraft); color: #1b1f1d; border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; font-weight: 600; }
+.restbar .chip { color: #1b1f1d; border-color: rgba(0,0,0,.35); }
+.title-input { flex: 1; background: transparent; border: 0; color: var(--text); font: inherit; font-size: 1.15rem; font-weight: 700; padding: 0; min-width: 0; }
+.sets { display: grid; gap: 6px; }
+.sethead, .setrow { display: grid; grid-template-columns: 22px 1fr 1fr 72px; gap: 8px; align-items: center; }
+.sethead { font-size: .75rem; color: var(--muted); }
+.setrow input { width: 100%; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; text-align: center; }
+.setrow .check { width: 40px; height: 36px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 1.1rem; }
+.setrow.done input { opacity: .7; }
+.setrow.done .check { background: var(--accent-2); border-color: var(--accent-2); color: #10231a; }
+.setrow .x { background: none; border: 0; color: var(--muted); font-size: 1.2rem; padding: 0 4px; }
+.mvol { display: grid; gap: 3px; align-items: center; text-align: center; }
+.mvol > span:nth-child(n) { font-size: .72rem; }
+.mvol .cell { height: 22px; border-radius: 4px; line-height: 22px; color: var(--text); }
+.mvol > .small:not(.muted) { text-align: left; }

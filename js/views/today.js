@@ -78,7 +78,7 @@ export async function render(el, rerender) {
     </section>`;
 
   const actions = {
-    kraft: () => toast('Der Kraft-Logger kommt in Etappe 4.'),
+    kraft: () => { location.hash = '#/kraft'; },
     day: () => dayEntrySheet(today, d, rerender),
     injury: () => injurySheet(null, rerender, today)
   };

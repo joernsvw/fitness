@@ -1,0 +1,63 @@
+// Kraft-Fortschritt: Sätze je Muskelgruppe pro Woche, Übungen mit geschätztem 1RM und Bestwerten.
+import { esc, $$, openSheet } from '../ui/dom.js';
+import { exerciseHistory, records, muscleVolume, setsSummary } from '../lib/strength.js';
+import { dayLabel, localDay, parseDay } from '../lib/dates.js';
+import * as db from '../db.js';
+
+const kg = v => (v == null ? '–' : `${String(v).replace('.', ',')} kg`);
+
+/** Kleine Linie für den 1RM-Verlauf. */
+function spark(values, w = 90, h = 26) {
+  const v = values.filter(x => x != null);
+  if (v.length < 2) return '';
+  const min = Math.min(...v), max = Math.max(...v), span = max - min || 1;
+  const pts = v.map((x, i) => `${(i / (v.length - 1) * (w - 4) + 2).toFixed(1)},${(h - 3 - (x - min) / span * (h - 6)).toFixed(1)}`).join(' ');
+  return `<svg width="${w}" height="${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--c-kraft)" stroke-width="2" stroke-linejoin="round"/></svg>`;
+}
+
+export async function render(el) {
+  const today = localDay(new Date());
+  const [exercises, sets] = await Promise.all([db.exercises(), db.strengthSets()]);
+  const exById = new Map(exercises.map(e => [e.id, e]));
+  const vol = muscleVolume(sets, exById, { today, weeks: 8 });
+  const maxCell = Math.max(1, ...vol.rows.flatMap(r => r.counts));
+
+  const perEx = exercises.map(e => {
+    const h = exerciseHistory(sets.filter(s => s.exercise_id === e.id));
+    return { e, h, rec: records(h) };
+  }).filter(x => x.h.length).sort((a, b) => b.h.at(-1).day.localeCompare(a.h.at(-1).day));
+
+  el.innerHTML = `
+    <section class="card">
+      <h2>Sätze je Muskelgruppe</h2>
+      ${vol.rows.length ? `<div class="mvol" style="grid-template-columns:90px repeat(${vol.weeks.length},1fr)">
+        <span></span>${vol.weeks.map(wk => `<span class="small muted">${parseDay(wk).getUTCDate()}.${parseDay(wk).getUTCMonth() + 1}.</span>`).join('')}
+        ${vol.rows.map(r => `<span class="small">${esc(r.muscle)}</span>${r.counts.map(c => `<span class="cell" style="background:${c ? `color-mix(in srgb, var(--c-kraft) ${Math.round(25 + 75 * c / maxCell)}%, transparent)` : 'var(--empty)'}" title="${c} Sätze">${c ? Math.round(c) : ''}</span>`).join('')}`).join('')}
+      </div><p class="small muted" style="margin:8px 0 0">Arbeitssätze pro Woche, Hauptmuskel zählt voll, Nebenmuskeln halb.</p>`
+      : '<p class="muted small">Noch keine Kraftsätze. Starte ein Training über „Heute“.</p>'}
+    </section>
+
+    <section class="card">
+      <h2>Übungen</h2>
+      <ul class="list">${perEx.map(({ e, h, rec }) => `<li><button class="link" data-ex="${esc(e.id)}"><span class="main"><div class="t">${esc(e.name)}</div>
+        <div class="m">${rec.e1rm ? `1RM ≈ ${kg(rec.e1rm.value)}` : rec.reps ? `max. ${rec.reps.value} Wdh.` : ''} · zuletzt ${dayLabel(h.at(-1).day)}</div></span>
+        <span class="r">${spark(h.slice(-12).map(x => x.e1rm ?? x.maxReps))}</span></button></li>`).join('') || '<li class="muted small">Noch nichts geloggt.</li>'}</ul>
+    </section>
+    <p class="small muted" style="text-align:center"><a href="#/kraft">Zum Kraft-Logger</a></p>`;
+
+  $$('[data-ex]', el).forEach(b => b.onclick = () => {
+    const { e, h, rec } = perEx.find(x => String(x.e.id) === b.dataset.ex);
+    openSheet(e.name, inner => {
+      inner.innerHTML = `
+        <div class="kpis" style="margin-bottom:12px">
+          <div class="kpi"><div class="v">${rec.e1rm ? kg(rec.e1rm.value) : '–'}</div><div class="l">Bestes 1RM (geschätzt)${rec.e1rm ? '<br>' + dayLabel(rec.e1rm.day) : ''}</div></div>
+          <div class="kpi"><div class="v">${rec.weight ? kg(rec.weight.value) : '–'}</div><div class="l">Schwerstes Gewicht</div></div>
+          <div class="kpi"><div class="v">${rec.reps ? rec.reps.value : '–'}</div><div class="l">Meiste Wdh.</div></div>
+        </div>
+        <ul class="list small">${h.slice().reverse().slice(0, 30).map(x => `<li><span class="main"><div class="t">${dayLabel(x.day)}</div>
+          <div class="m">${esc(x.sets.map(s => `${s.weight_kg ? String(s.weight_kg).replace('.', ',') + ' × ' : ''}${s.reps}`).join(' · '))}</div></span>
+          <span class="r">${x.e1rm ? '≈ ' + kg(x.e1rm) : esc(setsSummary(x.sets))}</span></li>`).join('')}</ul>
+        <p class="small muted">1RM geschätzt nach Epley aus dem besten Satz des Tages.</p>`;
+    });
+  });
+}

@@ -1,6 +1,7 @@
 // Synthetische Demo-Daten (keine echten Trainingsdaten, das Repo ist öffentlich).
 // Muster grob wie Jörns Woche: Di/Do Fußballtraining, Fr Spiel, viel Laufen, Schwimmen, Kraft.
 import { addDays, weekday, localDay } from './lib/dates.js';
+import { DEFAULT_EXERCISES } from './lib/strength.js';
 
 function rng(seed) { return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
@@ -39,7 +40,29 @@ export function demoData(year, today) {
   injuries.push({ id: 'demo-i1', body_part: 'Wade', side: 'links', severity: 1, start_day: addDays(today, -5), end_day: null, note: 'Zieht beim Antritt', injury_updates: [] });
   injuries.push({ id: 'demo-i2', body_part: 'Knie', side: 'rechts', severity: 2, start_day: `${year}-09-20`, end_day: `${year}-10-25`, note: 'Nach Zweikampf', injury_updates: [] });
   journal.push({ id: 'demo-j1', day: today, text: 'Beine schwer vom Spiel, trotzdem locker gelaufen.', mood: 4, energy: 3, sleep_feel: 3, tags: ['müde'] });
-  return { sessions, statuses, journal, injuries, recovery: { day: today, recovery_score: 64, hrv_ms: 71, rhr: 49 } };
+  // Kraft: Katalog, zwei Vorlagen, Sätze mit langsamer Steigerung
+  const exercises = DEFAULT_EXERCISES.map((e, i) => ({ ...e, id: `demo-e${i}` }));
+  const exId = n => exercises.find(e => e.name === n).id;
+  const PLANS = {
+    'Oberkörper': [['Bankdrücken', 55, 8], ['Klimmzüge', 0, 8], ['Schulterdrücken', 16, 10], ['Rudern Langhantel', 50, 10]],
+    'Beine & Core': [['Kniebeugen', 70, 6], ['Rumänisches Kreuzheben', 60, 8], ['Nordic Curls', 0, 5], ['Copenhagen Plank', 0, 6]]
+  };
+  const templates = Object.entries(PLANS).map(([name, list], i) => ({ id: `demo-t${i}`, name, template_exercises: list.map(([n], position) => ({ exercise_id: exId(n), position, target_sets: 3 })) }));
+  const sets = [];
+  sessions.filter(s => PLANS[s.title]).forEach(s => {
+    const progress = (Date.parse(s.start_at) - Date.parse(`${year}-01-01`)) / (365 * 86400000);
+    let ts = Date.parse(s.start_at) + 5 * 60000;
+    PLANS[s.title].forEach(([n, kg, reps]) => {
+      for (let k = 1; k <= 3; k++) {
+        ts += 150000;
+        sets.push({ id: `demo-s${sets.length}`, activity_id: s.id, exercise_id: exId(n), set_no: k, is_warmup: false,
+          weight_kg: kg ? Math.round((kg * (1 + 0.2 * progress)) / 2.5) * 2.5 : null,
+          reps: kg ? reps - (k === 3 ? 1 : 0) : reps + Math.round(progress * 4) - (k === 3 ? 1 : 0), done_at: new Date(ts).toISOString() });
+      }
+    });
+  });
+
+  return { strength: { exercises, templates, sets }, sessions, statuses, journal, injuries, recovery: { day: today, recovery_score: 64, hrv_ms: 71, rhr: 49 } };
 }
 
 export const demoToday = () => localDay(new Date());
