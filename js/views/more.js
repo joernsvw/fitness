@@ -1,17 +1,20 @@
-import { esc, $, $$ } from '../ui/dom.js';
+import { esc, $, $$, toast } from '../ui/dom.js';
 import { injurySheet, injuryLine, dayEntrySheet } from '../ui/forms.js';
 import { DAY_STATUS } from '../lib/sports.js';
 import { dayLabel, localDay } from '../lib/dates.js';
 import * as db from '../db.js';
 
 export async function render(el, rerender) {
-  const [conns, injuries, notes] = await Promise.all([db.connections().catch(() => []), db.injuries(), db.notes(15)]);
+  const [conns, injuries, notes, logs] = await Promise.all([db.connections().catch(() => []), db.injuries(), db.notes(15), db.syncLog().catch(() => [])]);
   const conn = p => conns.find(c => c.provider === p);
+  const fmtTs = t => new Date(t).toLocaleString('de-DE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const connRow = (p, label, stage) => {
     const c = conn(p);
-    return `<li><span class="main"><div class="t">${label}</div><div class="m">${c ? `verbunden${c.last_sync_at ? ', letzter Abgleich ' + new Date(c.last_sync_at).toLocaleString('de-DE') : ''}` : `nicht verbunden · kommt in Etappe ${stage}`}</div></span>
-      <span class="r" style="color:${c ? 'var(--accent-2)' : 'var(--muted)'}">${c ? '●' : '○'}</span></li>`;
+    const btn = stage ? '' : c ? `<button class="btn ghost" data-dis="${p}">Trennen</button>` : `<button class="btn primary" data-con="${p}">Verbinden</button>`;
+    return `<li><span class="main"><div class="t">${label} <span style="color:${c ? 'var(--accent-2)' : 'var(--muted)'}">${c ? '●' : '○'}</span></div>
+      <div class="m">${c ? `verbunden${c.last_sync_at ? ', zuletzt ' + fmtTs(c.last_sync_at) : ''}` : stage ? `kommt in Etappe ${stage}` : 'nicht verbunden'}</div></span>${btn}</li>`;
   };
+  const LOGNAME = { 'strava-sync': 'Strava-Abgleich', 'whoop-sync': 'WHOOP-Abgleich', 'strava-webhook': 'Strava neu', 'whoop-webhook': 'WHOOP neu', 'strava-connect': 'Strava verbunden', 'whoop-connect': 'WHOOP verbunden' };
   el.innerHTML = `
     <section class="card">
       <h2>Bereiche</h2>
@@ -36,7 +39,10 @@ export async function render(el, rerender) {
 
     <section class="card">
       <h2>Verbindungen</h2>
-      <ul class="list">${connRow('strava', 'Strava', 2)}${connRow('whoop', 'WHOOP', 2)}${connRow('google', 'Google-Sheet-Backup', 8)}</ul>
+      <ul class="list">${connRow('strava', 'Strava')}${connRow('whoop', 'WHOOP')}${connRow('google', 'Google-Sheet-Backup', 8)}</ul>
+      ${conns.length ? '<button class="btn block" data-sync style="margin-top:10px">Jetzt synchronisieren</button>' : ''}
+      ${logs.length ? `<details style="margin-top:10px"><summary class="muted small">Protokoll</summary><ul class="list small">${logs.map(l => `<li><span class="main"><div>${esc(LOGNAME[l.kind] || l.kind)}${l.status === 'error' ? ' <span class="error">Fehler</span>' : ''}</div>
+        <div class="m">${fmtTs(l.created_at)}${l.detail ? ' · ' + esc(l.status === 'error' ? l.detail.message || '' : Object.entries(l.detail).map(([k, v]) => `${k} ${v}`).join(', ')) : ''}</div></span></li>`).join('')}</ul></details>` : ''}
     </section>
 
     <section class="card">
@@ -44,7 +50,26 @@ export async function render(el, rerender) {
       <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
       <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
     </section>
-    <p class="muted small" style="text-align:center">Fitness · Version 0.2</p>`;
+    <p class="muted small" style="text-align:center">Fitness · Version 0.3</p>`;
+  const busy = (b, txt) => { b.disabled = true; b.textContent = txt; };
+  $$('[data-con]', el).forEach(b => b.onclick = async () => {
+    busy(b, '…');
+    try { await db.connect(b.dataset.con); } catch (e) { toast(e.message); b.disabled = false; b.textContent = 'Verbinden'; }
+  });
+  $$('[data-dis]', el).forEach(b => b.onclick = async () => {
+    busy(b, '…');
+    try { await db.disconnect(b.dataset.dis); toast('Getrennt'); } catch (e) { toast(e.message); }
+    rerender();
+  });
+  const sb = $('[data-sync]', el);
+  if (sb) sb.onclick = async () => {
+    busy(sb, 'Synchronisiere …');
+    try {
+      const r = await db.syncNow({ days: 7 });
+      toast(Object.entries(r.result || {}).map(([k, v]) => `${k === 'strava' ? 'Strava' : 'WHOOP'}: ${typeof v === 'number' ? v + ' Einheiten' : v}`).join(' · ') || 'Fertig');
+    } catch (e) { toast(e.message); }
+    rerender();
+  };
   $('[data-inj]', el).onclick = () => injurySheet(null, rerender);
   $$('[data-injury]', el).forEach(b => b.onclick = () => injurySheet(injuries.find(i => String(i.id) === b.dataset.injury), rerender));
   $$('[data-day]', el).forEach(b => b.onclick = () => dayEntrySheet(b.dataset.day, notes.find(n => n.day === b.dataset.day), rerender));

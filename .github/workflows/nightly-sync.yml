@@ -1,0 +1,17 @@
+name: Nächtlicher Abgleich
+# Holt Strava und WHOOP der letzten 7 Tage nach (falls ein Webhook verloren ging)
+# und hält das Gratis-Supabase-Projekt aktiv.
+on:
+  schedule:
+    - cron: '30 2 * * *'   # 03:30 Winterzeit / 04:30 Sommerzeit
+  workflow_dispatch:
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync-Funktion aufrufen
+        env:
+          APP_SECRET: ${{ secrets.APP_SECRET }}
+        run: |
+          curl -sS --fail-with-body -X POST "https://gipkeigytjuoodhjcuyr.supabase.co/functions/v1/sync" \
+            -H "Content-Type: application/json" -H "x-app-secret: $APP_SECRET" -d '{"days":7}'

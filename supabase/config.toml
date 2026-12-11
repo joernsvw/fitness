@@ -1,0 +1,14 @@
+# Supabase-Projekt „fitness". Nur die Edge-Function-Einstellungen werden genutzt.
+project_id = "gipkeigytjuoodhjcuyr"
+
+# JWT wird in den Funktionen selbst geprüft (requireUser), Webhooks/OAuth-Redirects kommen ohne JWT.
+[functions.strava-auth]
+verify_jwt = false
+[functions.strava-webhook]
+verify_jwt = false
+[functions.whoop-auth]
+verify_jwt = false
+[functions.whoop-webhook]
+verify_jwt = false
+[functions.sync]
+verify_jwt = false

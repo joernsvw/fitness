@@ -37,6 +37,12 @@ async function route() {
   $('#modeBadge').hidden = db.state.mode !== 'demo';
   window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
   await route();
+  const done = location.hash.match(/(strava|whoop)=(verbunden|abgebrochen)/);
+  if (done) {
+    const { toast } = await import('./ui/dom.js');
+    toast(done[2] === 'verbunden' ? `${done[1] === 'strava' ? 'Strava' : 'WHOOP'} verbunden. Import läuft im Hintergrund.` : 'Verbinden abgebrochen');
+    history.replaceState(null, '', location.pathname + '#/mehr');
+  }
   if (db.state.user) import('./ui/prompts.js').then(m => m.runPrompts(route));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
