@@ -7,6 +7,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.120.0';
 import { admin, env, handle, json, requireUser, HttpError } from '../_shared/env.ts';
 import { localDay, addDays } from '../_shared/lib/dates.js';
 import { exerciseHistory, records } from '../_shared/lib/strength.js';
+import { EFFORT_NAMES, effortName, fmtEffort, topEfforts } from '../_shared/lib/efforts.js';
 
 const MODEL = 'claude-opus-5-5';
 const HISTORY = 30;           // so viele Nachrichten des Gesprächs gehen mit
@@ -33,6 +34,9 @@ Was du über ihn weißt:
 
 Wie du arbeitest:
 - Stütze Aussagen auf seine Daten. Wenn dir etwas fehlt, nutze die Werkzeuge statt zu raten. Sag ehrlich, wenn Daten fehlen.
+- Bestzeiten/Rekorde über Distanzen (z. B. 5 km, 10 km, Halbmarathon) kommen ausschließlich aus dem Werkzeug bestzeiten (von Strava gemessen, auch Teilstücke längerer Läufe).
+  Leite sie nie aus Gesamtdauer und Distanz einzelner Einheiten ab. Liefert bestzeiten nichts, sag klar, dass dir die Bestzeiten noch fehlen, und nenne keine Zahl.
+- Gesamtdaten aus dem Google Sheet (Quelle sheet) sind Tageswerte ohne Teilstrecken; daraus lassen sich keine Bestzeiten ablesen.
 - Unterscheide gemessene Werte (Strava/WHOOP/Sheet) von deinen Schätzungen.
 - Bei Schmerzen, die nicht besser werden, oder Warnzeichen: zu Pause oder Arzt raten, keine Diagnosen.
 - Du kannst nichts in der App ändern. Konkrete Vorschläge (z. B. eine Einheit) formulierst du so, dass er sie selbst eintragen kann.`;
@@ -125,6 +129,19 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: 'object', properties: { jahr: { type: 'integer' } }, required: ['jahr'], additionalProperties: false }
   },
   {
+    name: 'bestzeiten',
+    description: 'Gemessene Laufbestzeiten von Strava je Standarddistanz (auch schnellste Teilstücke längerer Läufe), schnellste zuerst, mit Datum und Lauf. Einzige verlässliche Quelle für Rekorde/PRs.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        distanz: { type: 'string', description: `z. B. 5k, 10k, Halbmarathon; erlaubt: ${EFFORT_NAMES.join(', ')}` },
+        jahr: { type: 'integer', description: 'nur dieses Kalenderjahr, leer = alle Jahre' },
+        anzahl: { type: 'integer', description: 'wie viele Zeiten, Standard 5, max. 20' }
+      },
+      required: ['distanz'], additionalProperties: false
+    }
+  },
+  {
     name: 'verletzungen',
     description: 'Alle Verletzungen (aktiv und abgeheilt) mit Verlauf der Check-ins.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false }
@@ -144,8 +161,36 @@ async function runTool(db: SupabaseClient, u: string, name: string, input: Row):
     case 'kraft_abfragen': return strength(db, u, (input.uebung as string) || undefined, Math.min(104, Number(input.wochen) || 26));
     case 'jahresstatistik': return yearStats(db, u, Number(input.jahr) || new Date().getFullYear());
     case 'verletzungen': return injuries(db, u);
+    case 'bestzeiten': return bests(db, u, input);
     default: throw new Error(`Unbekanntes Werkzeug ${name}`);
   }
+}
+
+async function bests(db: SupabaseClient, u: string, input: Row) {
+  const name = effortName(input.distanz);
+  if (!name) throw new Error(`Distanz unbekannt. Erlaubt: ${EFFORT_NAMES.join(', ')}`);
+  const { data, error } = await db.from('best_efforts').select('activity_external_id, name, elapsed_s, moving_s, start_at, pr_rank')
+    .eq('user_id', u).eq('name', name).order('elapsed_s').limit(500);
+  if (error) throw error;
+  const rows = (data || []) as { activity_external_id: string; name: string; elapsed_s: number; start_at: string }[];
+  const { count: offen } = await db.from('activities').select('id', { count: 'exact', head: true }).eq('user_id', u).eq('source', 'strava')
+    .eq('category', 'laufen').is('details_at', null).is('deleted_at', null);
+  const top = topEfforts(rows, name, { year: input.jahr ? Number(input.jahr) : undefined, limit: Math.min(20, Number(input.anzahl) || 5) });
+  if (!top.length) {
+    const { count: runs } = await db.from('activities').select('id', { count: 'exact', head: true }).eq('user_id', u).eq('source', 'strava').eq('category', 'laufen');
+    return { distanz: name, zeiten: [], hinweis: runs ? `Noch keine Bestzeit gespeichert, ${offen ?? 0} Strava-Läufe warten noch auf ihre Details.` : 'Strava ist noch nicht verbunden, deshalb gibt es noch keine gemessenen Bestzeiten.' };
+  }
+  const ids = [...new Set(top.map(r => r.activity_external_id))];
+  const { data: acts } = await db.from('activities').select('external_id, name, distance_m').eq('user_id', u).eq('source', 'strava').in('external_id', ids);
+  const byId = new Map(((acts || []) as Row[]).map(a => [a.external_id, a]));
+  return {
+    distanz: name,
+    zeiten: top.map(r => {
+      const a = byId.get(r.activity_external_id);
+      return { zeit: fmtEffort(r.elapsed_s), sekunden: r.elapsed_s, tag: localDay(new Date(r.start_at)), lauf: a?.name, lauf_km: a?.distance_m ? Math.round(Number(a.distance_m) / 100) / 10 : undefined };
+    }),
+    hinweis: offen ? `${offen} ältere Strava-Läufe sind noch nicht ausgewertet, die Liste kann sich noch ändern.` : undefined
+  };
 }
 
 /** Kontext, der jeder Antwort mitgegeben wird. */

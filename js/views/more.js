@@ -52,7 +52,7 @@ export async function render(el, rerender) {
       <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
       <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
     </section>
-    <p class="muted small" style="text-align:center">Fitness · Version 0.6</p>`;
+    <p class="muted small" style="text-align:center">Fitness · Version 0.6.1</p>`;
   db.coachSpend().then(sp => { const m = $('[data-spend]', el); if (m) m.innerHTML = `${sp.month_usd.toFixed(2)} $ diesen Monat · Warnung ab ${sp.limit} $${sp.warn ? ' <span class="error">überschritten</span>' : ''}`; })
     .catch(() => { const m = $('[data-spend]', el); if (m) m.textContent = 'Coach noch nicht eingerichtet'; });
   const busy = (b, txt) => { b.disabled = true; b.textContent = txt; };

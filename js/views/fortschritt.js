@@ -3,6 +3,7 @@ import { esc, $$, openSheet } from '../ui/dom.js';
 import { exerciseHistory, records, muscleVolume, setsSummary } from '../lib/strength.js';
 import { dayLabel, localDay, parseDay } from '../lib/dates.js';
 import * as db from '../db.js';
+import { fmtEffort, topEfforts } from '../lib/efforts.js';
 
 const kg = v => (v == null ? '–' : `${String(v).replace('.', ',')} kg`);
 
@@ -17,7 +18,11 @@ function spark(values, w = 90, h = 26) {
 
 export async function render(el) {
   const today = localDay(new Date());
-  const [exercises, sets] = await Promise.all([db.exercises(), db.strengthSets()]);
+  const [exercises, sets, efforts] = await Promise.all([db.exercises(), db.strengthSets(), db.bestEfforts()]);
+  const year = Number(today.slice(0, 4));
+  const runPRs = [['1k', '1 km'], ['5k', '5 km'], ['10k', '10 km'], ['Half-Marathon', 'Halbmarathon']].map(([n, label]) => ({
+    label, all: topEfforts(efforts, n, { limit: 1 })[0], yr: topEfforts(efforts, n, { year, limit: 1 })[0]
+  })).filter(x => x.all);
   const exById = new Map(exercises.map(e => [e.id, e]));
   const vol = muscleVolume(sets, exById, { today, weeks: 8 });
   const maxCell = Math.max(1, ...vol.rows.flatMap(r => r.counts));
@@ -27,7 +32,16 @@ export async function render(el) {
     return { e, h, rec: records(h) };
   }).filter(x => x.h.length).sort((a, b) => b.h.at(-1).day.localeCompare(a.h.at(-1).day));
 
+  const effDay = r => dayLabel(localDay(new Date(r.start_at)));
   el.innerHTML = `
+    <section class="card">
+      <h2>Laufbestzeiten</h2>
+      ${runPRs.length ? `<ul class="list">${runPRs.map(p => `<li><span class="main"><div class="t">${p.label}: ${fmtEffort(p.all.elapsed_s)}</div>
+        <div class="m">${effDay(p.all)}${p.yr && p.yr !== p.all ? ` · ${year}: ${fmtEffort(p.yr.elapsed_s)}` : ''}</div></span></li>`).join('')}</ul>
+        <p class="small muted" style="margin:8px 0 0">Von Strava gemessen, auch schnellste Teilstücke längerer Läufe.</p>`
+      : '<p class="muted small">Kommen von Strava, sobald es verbunden ist.</p>'}
+    </section>
+
     <section class="card">
       <h2>Sätze je Muskelgruppe</h2>
       ${vol.rows.length ? `<div class="mvol" style="grid-template-columns:90px repeat(${vol.weeks.length},1fr)">
