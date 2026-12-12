@@ -46,9 +46,9 @@ export function dayEntrySheet(day, current, onDone) {
   });
 }
 
-const chips = (name, options, sel) => `<div class="chipset" data-name="${name}">${options.map(([v, l]) =>
+export const chips = (name, options, sel) => `<div class="chipset" data-name="${name}">${options.map(([v, l]) =>
   `<button type="button" class="chip" data-v="${esc(v)}" aria-pressed="${String(v) === String(sel)}">${esc(l)}</button>`).join('')}</div>`;
-const bindChips = (root, vals) => $$('.chipset', root).forEach(set => set.onclick = e => {
+export const bindChips = (root, vals) => $$('.chipset', root).forEach(set => set.onclick = e => {
   const b = e.target.closest('[data-v]'); if (!b) return;
   vals[set.dataset.name] = b.dataset.v;
   $$('[data-v]', set).forEach(x => x.setAttribute('aria-pressed', x === b));
