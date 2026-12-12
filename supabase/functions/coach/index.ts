@@ -8,10 +8,12 @@ import { admin, env, handle, json, requireUser, HttpError } from '../_shared/env
 import { localDay, addDays } from '../_shared/lib/dates.js';
 import { exerciseHistory, records } from '../_shared/lib/strength.js';
 import { EFFORT_NAMES, effortName, fmtEffort, topEfforts } from '../_shared/lib/efforts.js';
+import { compactDetail, compactStats, compactListItem } from '../_shared/lib/stravaDetail.js';
+import { stravaApi, stravaToken, saveBestEfforts } from '../_shared/strava.ts';
 
 const MODEL = 'claude-opus-5-5';
 const HISTORY = 30;           // so viele Nachrichten des Gesprächs gehen mit
-const MAX_ROUNDS = 6;         // Werkzeug-Runden pro Antwort
+const MAX_ROUNDS = 8;         // Werkzeug-Runden pro Antwort
 // Preise Claude Opus 5.5 in $ pro 1 Mio. Tokens (Cache-Schreiben = 1,25 × Eingabe)
 const PRICE = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
 const SPEND_WARN_USD = 100;
@@ -36,6 +38,8 @@ Wie du arbeitest:
 - Stütze Aussagen auf seine Daten. Wenn dir etwas fehlt, nutze die Werkzeuge statt zu raten. Sag ehrlich, wenn Daten fehlen.
 - Bestzeiten/Rekorde über Distanzen (z. B. 5 km, 10 km, Halbmarathon) kommen ausschließlich aus dem Werkzeug bestzeiten (von Strava gemessen, auch Teilstücke längerer Läufe).
   Leite sie nie aus Gesamtdauer und Distanz einzelner Einheiten ab. Liefert bestzeiten nichts, sag klar, dass dir die Bestzeiten noch fehlen, und nenne keine Zahl.
+- Für Fragen zu einzelnen Strava-Aktivitäten (Splits, Runden, Pulszonen, Beschreibung) suchst du sie mit strava_suchen und holst sie mit strava_details live von Strava.
+  Laufende Summen/Gesamtkilometer laut Strava liefert strava_statistik.
 - Gesamtdaten aus dem Google Sheet (Quelle sheet) sind Tageswerte ohne Teilstrecken; daraus lassen sich keine Bestzeiten ablesen.
 - Unterscheide gemessene Werte (Strava/WHOOP/Sheet) von deinen Schätzungen.
 - Bei Schmerzen, die nicht besser werden, oder Warnzeichen: zu Pause oder Arzt raten, keine Diagnosen.
@@ -142,6 +146,31 @@ const TOOLS: Anthropic.Tool[] = [
     }
   },
   {
+    name: 'strava_suchen',
+    description: 'Strava-Aktivitäten suchen (gespeicherte Liste): ID, Start, Name, Sportart, km, Zeit, Tempo, Puls, Höhenmeter. Neueste zuerst. Die ID nutzt du für strava_details.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        von: { type: 'string', description: 'YYYY-MM-DD' }, bis: { type: 'string', description: 'YYYY-MM-DD' },
+        sport: { type: 'string', enum: ['laufen', 'rad', 'schwimmen', 'fussball', 'kraft', 'sonstiges'] },
+        text: { type: 'string', description: 'Teil des Aktivitätsnamens' },
+        min_km: { type: 'number' }, anzahl: { type: 'integer', description: 'Standard 15, max. 40' },
+        sortierung: { type: 'string', enum: ['neueste', 'laengste', 'schnellste'], description: 'schnellste = höchstes Durchschnittstempo' }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'strava_details',
+    description: 'Eine Strava-Aktivität live abrufen: km-Splits (Tempo, Puls, Höhe), Runden/Intervalle, Pulszonen-Verteilung, Bestzeiten im Lauf, Beschreibung, gefühlte Anstrengung, Gerät, Schuhe.',
+    input_schema: { type: 'object', properties: { id: { type: 'string', description: 'Strava-ID aus strava_suchen' } }, required: ['id'], additionalProperties: false }
+  },
+  {
+    name: 'strava_statistik',
+    description: 'Strava-Summen live: Laufen/Rad/Schwimmen der letzten 4 Wochen, dieses Jahr und gesamt; dazu seine Pulszonen-Grenzen laut Strava.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
     name: 'verletzungen',
     description: 'Alle Verletzungen (aktiv und abgeheilt) mit Verlauf der Check-ins.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false }
@@ -162,6 +191,9 @@ async function runTool(db: SupabaseClient, u: string, name: string, input: Row):
     case 'jahresstatistik': return yearStats(db, u, Number(input.jahr) || new Date().getFullYear());
     case 'verletzungen': return injuries(db, u);
     case 'bestzeiten': return bests(db, u, input);
+    case 'strava_suchen': return stravaSearch(db, u, input);
+    case 'strava_details': return stravaDetails(db, u, String(input.id || ''));
+    case 'strava_statistik': return stravaStats(db, u);
     default: throw new Error(`Unbekanntes Werkzeug ${name}`);
   }
 }
@@ -191,6 +223,51 @@ async function bests(db: SupabaseClient, u: string, input: Row) {
     }),
     hinweis: offen ? `${offen} ältere Strava-Läufe sind noch nicht ausgewertet, die Liste kann sich noch ändern.` : undefined
   };
+}
+
+const NOT_CONNECTED = { hinweis: 'Strava ist in der App noch nicht verbunden (kommt zum Jahreswechsel). Bis dahin keine Strava-Daten.' };
+async function stravaConn(db: SupabaseClient, u: string) {
+  const { data } = await db.from('connections').select('athlete_id').eq('user_id', u).eq('provider', 'strava').maybeSingle();
+  return data as { athlete_id: string } | null;
+}
+
+async function stravaSearch(db: SupabaseClient, u: string, input: Row) {
+  const valid = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const n = Math.min(40, Number(input.anzahl) || 15);
+  let q = db.from('activities').select('external_id, name, sport_type, category, start_at, distance_m, duration_s, hr_avg, raw')
+    .eq('user_id', u).eq('source', 'strava').is('deleted_at', null);
+  if (valid(input.von)) q = q.gte('start_at', `${input.von}T00:00:00+01:00`);
+  if (valid(input.bis)) q = q.lte('start_at', `${input.bis}T23:59:59+01:00`);
+  if (input.sport) q = q.eq('category', String(input.sport));
+  if (input.text) q = q.ilike('name', `%${String(input.text).replace(/[%_]/g, '')}%`);
+  if (Number(input.min_km) > 0) q = q.gte('distance_m', Number(input.min_km) * 1000);
+  const { data, error } = await q.order('start_at', { ascending: false }).limit(input.sortierung && input.sortierung !== 'neueste' ? 2000 : n);
+  if (error) throw error;
+  let rows = (data || []) as Row[];
+  if (!rows.length) return (await stravaConn(db, u)) ? { treffer: [], hinweis: 'Keine passenden Strava-Aktivitäten.' } : NOT_CONNECTED;
+  if (input.sortierung === 'laengste') rows.sort((a, b) => Number(b.distance_m || 0) - Number(a.distance_m || 0));
+  if (input.sortierung === 'schnellste') rows.sort((a, b) => Number((b.raw as Row)?.average_speed || 0) - Number((a.raw as Row)?.average_speed || 0));
+  rows = rows.slice(0, n);
+  return { treffer: rows.map(compactListItem) };
+}
+
+async function stravaDetails(db: SupabaseClient, u: string, id: string) {
+  if (!/^\d{1,20}$/.test(id)) throw new Error('Strava-ID muss eine Zahl sein (aus strava_suchen)');
+  if (!(await stravaConn(db, u))) return NOT_CONNECTED;
+  const token = await stravaToken(db, u);
+  const a = await stravaApi(`/activities/${id}`, token);
+  const zones = await stravaApi(`/activities/${id}/zones`, token).catch(() => []);
+  if (Array.isArray(a.best_efforts)) await saveBestEfforts(db, u, a).catch(() => 0);
+  return compactDetail(a, zones);
+}
+
+async function stravaStats(db: SupabaseClient, u: string) {
+  const c = await stravaConn(db, u);
+  if (!c) return NOT_CONNECTED;
+  const token = await stravaToken(db, u);
+  const [st, z] = await Promise.all([stravaApi(`/athletes/${c.athlete_id}/stats`, token), stravaApi('/athlete/zones', token).catch(() => null)]);
+  const hr = (z as Row | null)?.heart_rate as { zones?: { min: number; max: number }[] } | undefined;
+  return { ...compactStats(st), pulszonen: hr?.zones?.map((x, i) => ({ zone: i + 1, bereich: x.max > 0 ? `${x.min}–${x.max}` : `ab ${x.min}` })) };
 }
 
 /** Kontext, der jeder Antwort mitgegeben wird. */
