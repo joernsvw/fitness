@@ -252,6 +252,21 @@ export async function strengthSets(sinceDay = addDays(localDay(new Date()), -400
     .gte('done_at', sinceDay).order('done_at').range(0, 19999));
 }
 
+/** Laufbestzeiten (Strava best_efforts), schnellste je Distanz zuerst. Vor der Migration leer statt Fehler. */
+export async function bestEfforts() {
+  if (state.mode === 'demo') {
+    const d = (n, days) => new Date(Date.now() - days * 86400000).toISOString();
+    return [
+      { name: '1k', elapsed_s: 212, start_at: d(1, 6), activity_external_id: 'demo1' },
+      { name: '5k', elapsed_s: 1145, start_at: d(1, 6), activity_external_id: 'demo1' },
+      { name: '5k', elapsed_s: 1201, start_at: d(1, 40), activity_external_id: 'demo2' },
+      { name: '10k', elapsed_s: 2480, start_at: d(1, 40), activity_external_id: 'demo2' }
+    ];
+  }
+  const { data, error } = await sb.from('best_efforts').select('name, elapsed_s, start_at, activity_external_id').order('elapsed_s').range(0, 4999);
+  return error ? [] : data;
+}
+
 export async function setsForSession(session) {
   const ids = (session.activities || []).map(a => a.id);
   if (state.mode === 'demo') return demo.strength.sets.filter(s => s.activity_id === session.id);

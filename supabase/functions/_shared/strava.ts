@@ -3,6 +3,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.120.0';
 import { env, log } from './env.ts';
 import { stravaToActivity } from './lib/importers.js';
 import { localDay } from './lib/dates.js';
+import { stravaBestEfforts } from './lib/efforts.js';
 import { remerge } from './merge-db.ts';
 
 // Ab 04.01.2027 gilt die neue Basis-URL, die alte läuft am 01.06.2027 aus.
@@ -91,7 +92,45 @@ export async function stravaActivityEvent(db: SupabaseClient, userId: string, id
   const a = await stravaApi(`/activities/${id}`, token);
   const row = stravaToActivity(a);
   await upsert(db, userId, [row]);
+  if (row.category === 'laufen') await saveBestEfforts(db, userId, a);
   await remerge(db, userId, [localDay(row.start_at)]);
+}
+
+/** Bestleistungen eines Laufs (aus dem Detail-Abruf) speichern und Lauf als „Details geladen" markieren. */
+export async function saveBestEfforts(db: SupabaseClient, userId: string, detail: Record<string, unknown>) {
+  const id = String(detail.id_str || detail.id);
+  const rows = stravaBestEfforts(detail).map(r => ({ ...r, user_id: userId }));
+  await db.from('best_efforts').delete().eq('user_id', userId).eq('activity_external_id', id);
+  if (rows.length) {
+    const { error } = await db.from('best_efforts').insert(rows);
+    if (error) throw error;
+  }
+  await db.from('activities').update({ details_at: new Date().toISOString() }).eq('user_id', userId).eq('source', 'strava').eq('external_id', id);
+  return rows.length;
+}
+
+/**
+ * Laufdetails nachladen, die noch fehlen (neueste zuerst). Strava erlaubt 100 Abrufe pro 15 min,
+ * deshalb pro Aufruf nur eine Handvoll; die nächtliche Synchronisierung arbeitet den Rest ab.
+ */
+export async function backfillBestEfforts(db: SupabaseClient, userId: string, max = 40) {
+  const { data } = await db.from('activities').select('external_id').eq('user_id', userId).eq('source', 'strava')
+    .eq('category', 'laufen').is('details_at', null).is('deleted_at', null).order('start_at', { ascending: false }).limit(max);
+  if (!data?.length) return { geladen: 0, offen: 0 };
+  const token = await stravaToken(db, userId);
+  let done = 0, efforts = 0;
+  for (const r of data as { external_id: string }[]) {
+    try { efforts += await saveBestEfforts(db, userId, await stravaApi(`/activities/${r.external_id}`, token)); done++; }
+    catch (e) {
+      if (String(e).includes('Limit')) break;
+      // gelöschte/private Aktivität: nicht endlos neu versuchen
+      await db.from('activities').update({ details_at: new Date().toISOString() }).eq('user_id', userId).eq('source', 'strava').eq('external_id', r.external_id);
+    }
+  }
+  const { count } = await db.from('activities').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('source', 'strava')
+    .eq('category', 'laufen').is('details_at', null).is('deleted_at', null);
+  await log(db, userId, 'strava-bestzeiten', 'ok', { geladen: done, bestleistungen: efforts, offen: count ?? 0 });
+  return { geladen: done, offen: count ?? 0 };
 }
 
 /** Webhook-Abo einrichten, falls noch keins existiert. */
