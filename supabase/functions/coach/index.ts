@@ -11,6 +11,8 @@ import { exerciseHistory, records } from '../_shared/lib/strength.js';
 import { EFFORT_NAMES, effortName, fmtEffort, topEfforts, predictRaces } from '../_shared/lib/efforts.js';
 import { compactDetail, compactStats, compactListItem } from '../_shared/lib/stravaDetail.js';
 import { stravaApi, stravaToken, saveBestEfforts } from '../_shared/strava.ts';
+import { latestGarmin } from '../_shared/lib/garmin.js';
+import { intervalsConfigured, createWorkout, listWorkouts, deleteWorkout } from '../_shared/intervals.ts';
 
 const MODEL = 'claude-opus-5-5';
 const HISTORY = 30;           // so viele Nachrichten des Gesprächs gehen mit
@@ -45,7 +47,26 @@ Wie du arbeitest:
 - Gesamtdaten aus dem Google Sheet (Quelle sheet) sind Tageswerte ohne Teilstrecken; daraus lassen sich keine Bestzeiten ablesen.
 - Unterscheide gemessene Werte (Strava/WHOOP/Sheet) von deinen Schätzungen.
 - Bei Schmerzen, die nicht besser werden, oder Warnzeichen: zu Pause oder Arzt raten, keine Diagnosen.
-- Du kannst nichts in der App ändern. Konkrete Vorschläge (z. B. eine Einheit) formulierst du so, dass er sie selbst eintragen kann.`;
+- Prognosen: prognose liefert die eigene Hochrechnung und, falls Garmin verbunden ist, Garmins Wettkampfprognose und VO2max. Nenne bei Zahlen die Quelle.
+- Ändern kannst du in der App nichts, mit einer Ausnahme: strukturierte Workouts auf seine Garmin-Uhr (über Intervals.icu) mit workout_erstellen.
+  Wenn er ein Workout möchte („leg mir … auf die Uhr", „ich will morgen Intervalle laufen"), baue es passend zu Plan, Erholung und Tempo (prognose/bestzeiten),
+  lege es direkt an und nenne danach kurz Tag, Name und die Schritte. Er kann es im Plan-Tab unter „Auf der Uhr" wieder löschen.
+  Ohne klaren Tag nimm heute (vor 18 Uhr) oder morgen. Lege pro Bitte nur ein Workout an, außer er will ausdrücklich mehrere.
+- Sonstige Vorschläge (z. B. eine Einheit im Wochenplan) formulierst du so, dass er sie selbst eintragen kann.`;
+
+const WORKOUT_SYNTAX = `Intervals.icu-Workout-Text. Jede Zeile mit "- " ist ein Schritt: Dauer (z. B. 10m, 30s, 1h) oder Strecke (z. B. 1km, 400mtr), dann das Ziel.
+Ziele Laufen: Pace in % der Schwellen-Pace ("85-90% Pace"), Pace-Zone ("Z2 Pace"), absolute Pace ("5:00/km Pace") oder Puls ("Z2 HR", "70-80% LTHR").
+Rad: "Z2", "75% " (FTP) oder Puls. Abschnitte mit Überschrift ohne "- " (z. B. "Warmup", "Cooldown"); Wiederholungen: Zeile "5x" (oder "Hauptteil 5x"), darunter die Schritte, danach Leerzeile.
+Beispiel:
+Warmup
+- 15m Z2 Pace
+
+5x
+- 1km 95-100% Pace
+- 2m Z1 Pace
+
+Cooldown
+- 10m Z1 Pace`;
 
 type Row = Record<string, unknown>;
 
@@ -149,7 +170,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'prognose',
-    description: 'Hochgerechnete Wettkampfzeiten (5 km, 10 km, Halbmarathon, Marathon) nach Riegel aus den Strava-Bestleistungen der letzten 6 Monate, mit der Bestleistung, auf der sie beruhen. Für Zielzeiten und Trainingstempo.',
+    description: 'Hochgerechnete Wettkampfzeiten (5 km, 10 km, Halbmarathon, Marathon) nach Riegel aus den Strava-Bestleistungen der letzten 6 Monate, mit der Bestleistung, auf der sie beruhen; dazu Garmins Wettkampfprognose und VO2max, falls vorhanden. Für Zielzeiten und Trainingstempo.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false }
   },
   {
@@ -183,6 +204,31 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: 'object', properties: { woche: { type: 'string', description: 'irgendein Tag der Woche, YYYY-MM-DD; leer = aktuelle Woche' } }, additionalProperties: false }
   },
   {
+    name: 'workout_erstellen',
+    description: `Legt ein strukturiertes Workout an, das über Intervals.icu auf seine Garmin-Uhr geht (Garmin-Connect-Kalender, auf der Uhr unter Training/Kalender). ${WORKOUT_SYNTAX}`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        datum: { type: 'string', description: 'YYYY-MM-DD' },
+        name: { type: 'string', description: 'kurz, erscheint auf der Uhr, z. B. "5x1 km Schwelle"' },
+        sport: { type: 'string', enum: ['laufen', 'rad', 'rolle', 'schwimmen'] },
+        beschreibung: { type: 'string', description: 'Workout-Text in Intervals-Syntax' },
+        uhrzeit: { type: 'string', description: 'HH:MM, optional' }
+      },
+      required: ['datum', 'name', 'sport', 'beschreibung'], additionalProperties: false
+    }
+  },
+  {
+    name: 'workouts_abfragen',
+    description: 'Workouts, die schon auf der Uhr liegen (Intervals.icu), mit ID, Tag, Name, Schritten.',
+    input_schema: { type: 'object', properties: { von: { type: 'string', description: 'YYYY-MM-DD, Standard heute' }, bis: { type: 'string', description: 'YYYY-MM-DD, Standard +14 Tage' } }, additionalProperties: false }
+  },
+  {
+    name: 'workout_loeschen',
+    description: 'Ein Workout von der Uhr löschen (ID aus workouts_abfragen oder workout_erstellen). Nur auf seinen Wunsch oder um ein gerade falsch angelegtes zu ersetzen.',
+    input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false }
+  },
+  {
     name: 'verletzungen',
     description: 'Alle Verletzungen (aktiv und abgeheilt) mit Verlauf der Check-ins.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false }
@@ -211,6 +257,13 @@ async function runTool(db: SupabaseClient, u: string, name: string, input: Row):
     }
     case 'strava_details': return stravaDetails(db, u, String(input.id || ''));
     case 'strava_statistik': return stravaStats(db, u);
+    case 'workout_erstellen': return createWorkout(input);
+    case 'workouts_abfragen': {
+      if (!intervalsConfigured()) return { hinweis: 'Intervals.icu ist noch nicht eingerichtet, Workouts auf die Uhr gehen noch nicht.' };
+      const von = valid(input.von) ? input.von as string : localDay(new Date());
+      return listWorkouts(von, valid(input.bis) ? input.bis as string : addDays(von, 14));
+    }
+    case 'workout_loeschen': return deleteWorkout(String(input.id || ''));
     default: throw new Error(`Unbekanntes Werkzeug ${name}`);
   }
 }
@@ -220,10 +273,18 @@ async function prognosis(db: SupabaseClient, u: string) {
   const { data, error } = await db.from('best_efforts').select('name, elapsed_s, start_at').eq('user_id', u).gte('start_at', since).limit(5000);
   if (error) throw error;
   const preds = predictRaces((data || []) as { name: string; elapsed_s: number; start_at: string }[]);
-  if (!preds.length) return { prognosen: [], hinweis: 'Keine Bestleistungen aus den letzten 6 Monaten, deshalb keine Prognose. Nenne keine Zahl.' };
+  const { data: g } = await db.from('garmin_daily').select('day, vo2max, vo2max_rad, race_5k_s, race_10k_s, race_hm_s, race_m_s').eq('user_id', u).gte('day', localDay(new Date(Date.now() - 400 * 86400000))).limit(1000);
+  const gl = latestGarmin((g || []) as { day: string }[]);
+  const garmin = gl.race || gl.vo2max ? {
+    stand_prognose: gl.race?.day,
+    prognosen: gl.race ? Object.entries(gl.race).filter(([k, v]) => k !== 'day' && v).map(([k, v]) => ({ distanz: k, zeit: fmtEffort(v as number), sekunden: v })) : [],
+    vo2max: gl.vo2max
+  } : undefined;
+  if (!preds.length && !garmin) return { prognosen: [], hinweis: 'Keine Bestleistungen aus den letzten 6 Monaten und keine Garmin-Werte, deshalb keine Prognose. Nenne keine Zahl.' };
   return {
     prognosen: preds.map(p => ({ distanz: p.target, zeit: fmtEffort(p.seconds), sekunden: p.seconds, grundlage: `${p.from.name} in ${fmtEffort(p.from.elapsed_s)} am ${localDay(new Date(p.from.start_at))}` })),
-    hinweis: 'Riegel-Formel, für Halbmarathon/Marathon ohne lange Läufe eher optimistisch.'
+    garmin,
+    hinweis: 'prognosen = eigene Riegel-Hochrechnung, für Halbmarathon/Marathon ohne lange Läufe eher optimistisch. garmin = Garmins eigene Prognose und VO2max von der Uhr.'
   };
 }
 

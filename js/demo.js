@@ -71,7 +71,14 @@ export function demoData(year, today) {
   }
   Object.assign(recoveryRows.at(-1), { recovery_score: 64, hrv_ms: 71, rhr: 49 });
 
-  return { strength: { exercises, templates, sets }, sessions, statuses, journal, injuries, recovery: recoveryRows.at(-1), recoveryRows };
+  // Garmin-Tageswerte (VO2max, Wettkampfprognose), alle zwei Wochen ein Wert
+  const garminRows = [];
+  for (let i = 112; i >= 0; i -= 14) {
+    const f = 1 + i / 2000;
+    garminRows.push({ day: addDays(today, -i), vo2max: +(53.5 - i / 80).toFixed(1), race_5k_s: Math.round(1205 * f), race_10k_s: Math.round(2515 * f), race_hm_s: Math.round(5590 * f), race_m_s: Math.round(11880 * f) });
+  }
+
+  return { strength: { exercises, templates, sets }, sessions, statuses, journal, injuries, recovery: recoveryRows.at(-1), recoveryRows, garminRows };
 }
 
 export const demoToday = () => localDay(new Date());

@@ -98,7 +98,7 @@ export function injuryLine(i, today = localDay(new Date())) {
     <span class="r small">${i.end_day ? '✓' : '›'}</span></button></li>`;
 }
 
-const SRC = { strava: 'Strava', whoop: 'WHOOP', manual: 'Manuell', rolle: 'Rolle', sheet: 'Sheet' };
+const SRC = { strava: 'Strava', garmin: 'Garmin', whoop: 'WHOOP', manual: 'Manuell', rolle: 'Rolle', sheet: 'Sheet' };
 export const srcTags = s => (s.sources || []).map(x => `<span class="src">${SRC[x] || x}</span>`).join('');
 
 export function sessionLine(s) {

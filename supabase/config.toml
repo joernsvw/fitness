@@ -23,3 +23,6 @@ verify_jwt = false
 
 [functions.push]
 verify_jwt = false
+
+[functions.garmin]
+verify_jwt = false
