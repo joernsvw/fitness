@@ -193,3 +193,29 @@ dialog.sheet .x { background: none; border: 0; color: var(--muted); font-size: 1
 @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 .composer { display: flex; gap: 8px; align-items: flex-end; margin-top: 12px; }
 .composer textarea { flex: 1; resize: none; min-height: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font: inherit; padding: 10px 12px; }
+
+/* Rolle */
+.rdot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); display: inline-block; }
+.rdot.on { background: var(--accent-2); }
+.rdot.wait { background: var(--accent); animation: rblink 1s infinite; }
+@keyframes rblink { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .rdot.wait { animation: none; } }
+.rbig { text-align: center; padding: 4px 0 0; }
+.rbig .v { font-family: var(--num); font-weight: 700; font-size: clamp(5.5rem, 30vw, 9rem); line-height: .9; color: var(--accent); font-variant-numeric: tabular-nums; }
+.rlegend { display: flex; justify-content: space-between; align-items: baseline; font-size: .9rem; margin: 12px 0 4px; }
+.rlegend b { font-family: var(--num); font-size: 1.4rem; margin-left: 4px; font-variant-numeric: tabular-nums; }
+svg.rspark { display: block; width: 100%; height: 80px; }
+svg.rchart { display: block; width: 100%; height: 120px; margin: 4px 0 14px; }
+.rgrid { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); margin-top: 10px; }
+.rgrid > div { padding: 10px 4px 8px; border-bottom: 1px solid var(--line); }
+.rgrid > div:nth-child(odd) { border-right: 1px solid var(--line); padding-right: 12px; }
+.rgrid > div:nth-child(even) { padding-left: 14px; }
+.rgrid .v { font-family: var(--num); font-weight: 600; font-size: 2.4rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.rgrid .v.muted { color: var(--muted); }
+.rgrid .l, .rsum .l { color: var(--muted); font-size: .85rem; }
+.rctl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0 6px; }
+.rctl .btn { padding: 16px 12px; font-size: 1.05rem; }
+.rctl .full { grid-column: 1 / -1; }
+.rsum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 8px; margin-bottom: 8px; }
+.rsum .v { font-family: var(--num); font-weight: 600; font-size: 1.6rem; line-height: 1.05; }
+.btn.rsm { padding: 6px 10px; font-size: .88rem; }

@@ -55,6 +55,7 @@ export async function render(el, rerender) {
     <section class="card">
       <div class="actions">
         <button class="btn" data-a="kraft"><span class="ic" style="background:${CATEGORIES.kraft.color}"></span>Krafttraining starten</button>
+        <button class="btn" data-a="rolle"><span class="ic" style="background:${CATEGORIES.rad.color}"></span>Rolle starten</button>
         <button class="btn" data-a="day"><span class="ic" style="background:${d?.status ? DAY_STATUS[d.status].color || 'var(--muted)' : 'var(--muted)'}"></span>${d?.status || d?.note ? 'Tag bearbeiten' : 'Tag eintragen'}</button>
       </div>
     </section>
@@ -84,6 +85,7 @@ export async function render(el, rerender) {
 
   const actions = {
     kraft: () => { location.hash = '#/kraft'; },
+    rolle: () => { location.hash = '#/rolle'; },
     day: () => dayEntrySheet(today, d, rerender),
     injury: () => injurySheet(null, rerender, today)
   };
