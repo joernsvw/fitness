@@ -15,6 +15,12 @@
   --num: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
   --body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
   --tabbar-h: 64px;
+  /* Bewegung: rein mit ease-out, Verschieben mit ease-in-out, raus 20 % kürzer, kein Federn */
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --t-in: 240ms;
+  --t-out: 190ms;
+  --t-press: 120ms;
   color-scheme: dark;
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -135,8 +141,9 @@ dialog.sheet h2 { font-family: var(--num); font-weight: 600; font-size: 1.5rem; 
 dialog.sheet .x { background: none; border: 0; color: var(--muted); font-size: 1.6rem; line-height: 1; padding: 0 4px; }
 
 .toast { position: fixed; left: 50%; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 14px); transform: translateX(-50%) translateY(20px);
-  background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 500; opacity: 0; pointer-events: none; transition: .2s; z-index: 30; max-width: 90vw; }
-.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 500; opacity: 0; pointer-events: none; z-index: 30; max-width: 90vw;
+  transition: opacity var(--t-out) var(--ease-out), transform var(--t-out) var(--ease-out); }
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); transition-duration: var(--t-in); }
 
 .soon { border: 1px dashed var(--line); border-radius: 14px; padding: 14px; color: var(--muted); }
 .soon b { color: var(--text); }
@@ -145,7 +152,51 @@ dialog.sheet .x { background: none; border: 0; color: var(--muted); font-size: 1
 .login { max-width: 380px; margin: 8vh auto 0; }
 .login .logo { width: 72px; height: 72px; border-radius: 18px; display: block; margin-bottom: 14px; }
 
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* ---------- Bewegung ---------- */
+/* Gedrückt: auf 0,97 schrumpfen, sofort beim Drücken, weich beim Loslassen */
+.btn, .chip, .seg button, .scale button, .statusgrid button, .prompt .trend button, .tabbar a, .setrow .check, .list a, .list button.link {
+  transition: transform var(--t-press) var(--ease-out), background-color var(--t-press) var(--ease-out), border-color var(--t-press) var(--ease-out), color var(--t-press) var(--ease-out); }
+.btn:active, .chip:active, .seg button:active, .scale button:active, .statusgrid button:active, .prompt .trend button:active,
+.tabbar a:active, .setrow .check:active, .list a:active, .list button.link:active { transform: scale(.97); transition-duration: 0s; }
+.btn:disabled:active { transform: none; }
+
+/* Ansicht betreten: Karten um 30 ms versetzt, Listenzeilen danach */
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+#view.enter > * { animation: rise var(--t-in) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 30ms); }
+#view.enter .list > li { animation: rise var(--t-in) var(--ease-out) both; animation-delay: calc(60ms + var(--j, 0) * 30ms); }
+/* Details setzen sich nach: Balken wachsen versetzt von unten */
+@keyframes grow { from { transform: scaleY(0); } }
+#view.enter .bars .b i { transform-origin: 50% 100%; animation: grow 320ms var(--ease-out) both; }
+#view.enter .bars .b:nth-child(n) i { animation-delay: 120ms; }
+#view.enter .bars .b:nth-child(2) i { animation-delay: 150ms; } #view.enter .bars .b:nth-child(3) i { animation-delay: 180ms; }
+#view.enter .bars .b:nth-child(4) i { animation-delay: 210ms; } #view.enter .bars .b:nth-child(5) i { animation-delay: 240ms; }
+#view.enter .bars .b:nth-child(6) i { animation-delay: 270ms; } #view.enter .bars .b:nth-child(7) i { animation-delay: 300ms; }
+#view.enter .bars .b:nth-child(n+8) i { animation-delay: 330ms; }
+.ring .fg { transition-timing-function: var(--ease-out); }
+
+/* Ein gemeinsamer Tab-Marker, der zwischen den Tabs gleitet (ease-in-out für Bewegungen) */
+.tabbar .ind { position: absolute; top: 0; left: 0; width: 28px; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent-2);
+  transition: transform 260ms var(--ease-in-out), opacity var(--t-out) var(--ease-out); pointer-events: none; }
+
+/* Sheet: kommt von unten (wo die Auslöser sitzen), startet bei 0,95 statt 0, geht kürzer wieder raus */
+@keyframes sheet-in { from { opacity: 0; transform: translateY(24px) scale(.95); } }
+@keyframes sheet-out { to { opacity: 0; transform: translateY(16px) scale(.97); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+dialog.sheet[open] { transform-origin: 50% 100%; animation: sheet-in var(--t-in) var(--ease-out); }
+dialog.sheet[open]::backdrop { animation: fade-in var(--t-in) var(--ease-out); }
+dialog.sheet.closing { animation: sheet-out var(--t-out) var(--ease-out) forwards; }
+dialog.sheet.closing::backdrop { animation: fade-out var(--t-out) var(--ease-out) forwards; }
+
+/* Puls als Bestätigung, ohne Nachfedern */
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(163, 199, 173, .55); transform: scale(1); }
+  35% { transform: scale(1.08); } 100% { box-shadow: 0 0 0 10px rgba(163, 199, 173, 0); transform: scale(1); } }
+.pulse { animation: pulse 420ms var(--ease-out); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, ::backdrop { transition: none !important; animation: none !important; }
+  .btn:active, .chip:active, .tabbar a:active { transform: none; }
+}
 
 /* Tagesstatus-Auswahl */
 .statusgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

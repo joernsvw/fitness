@@ -1,6 +1,7 @@
 // Kraft-Logger: Vorlage oder frei starten, Sätze abhaken (mit Vorwerten), Pausentimer, speichern.
 // Das laufende Training liegt in localStorage, damit ein Neuladen nichts verliert.
 import { esc, $, $$, toast, openSheet } from '../ui/dom.js';
+import { pulse } from '../ui/motion.js';
 import { MUSCLES, suggestSets, setsSummary, newRecords, exerciseHistory } from '../lib/strength.js';
 import { dayLabel } from '../lib/dates.js';
 import * as db from '../db.js';
@@ -83,6 +84,7 @@ export async function render(el, rerender) {
           navigator.vibrate?.(30);
         }
         save(w); renderWorkout();
+        if (s.done_at) pulse($(`[data-set="${i}:${k}"] .check`, el));
       };
     });
     $$('[data-addset]', el).forEach(b => b.onclick = () => {

@@ -1,6 +1,7 @@
 // Einstieg: Login prüfen, Tabs routen, Service Worker registrieren.
 import * as db from './db.js';
 import { $, $$, esc } from './ui/dom.js';
+import { enterView, moveTabIndicator } from './ui/motion.js';
 
 const VIEWS = {
   heute: { title: 'Heute', load: () => import('./views/today.js') },
@@ -13,6 +14,8 @@ const VIEWS = {
   rolle: { title: 'Rolle', tab: 'heute', load: () => import('./views/rolle.js') },
   trends: { title: 'Trends', tab: 'mehr', load: () => import('./views/trends.js') }
 };
+
+let lastView = null;
 
 async function route() {
   const el = $('#view');
@@ -27,9 +30,13 @@ async function route() {
   const name = VIEWS[key] ? key : 'heute';
   $('#title').textContent = VIEWS[name].title;
   $$('#tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === (VIEWS[name].tab || name)));
+  moveTabIndicator($('#tabbar'));
   try {
     const mod = await VIEWS[name].load();
     await mod.render(el, route);
+    // Nur beim Wechsel der Ansicht einblenden, nicht bei jedem Neuzeichnen nach dem Speichern.
+    if (name !== lastView) enterView(el);
+    lastView = name;
   } catch (err) {
     console.error(err);
     el.innerHTML = `<section class="card"><h2>Fehler</h2><p class="error">${esc(err.message)}</p><button class="btn" onclick="location.reload()">Neu laden</button></section>`;
@@ -40,6 +47,7 @@ async function route() {
   await db.init();
   $('#modeBadge').hidden = db.state.mode !== 'demo';
   window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
+  window.addEventListener('resize', () => moveTabIndicator($('#tabbar')));
   await route();
   const done = location.hash.match(/(strava|whoop)=(verbunden|abgebrochen)/);
   if (done) {
