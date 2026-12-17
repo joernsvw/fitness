@@ -1,0 +1,93 @@
+// Backup aller Tage eines Jahres in den Tab „Sport <Jahr>" von Jörns Google Sheet (ab 2027).
+// Aufruf aus der App (eingeloggt, Body { year? }) oder nachts per GitHub Action (x-app-secret-sha256).
+// Fehlt der Tab, wird er als Kopie des Vorjahres-Tabs angelegt (Formeln, Dropdowns, Farben bleiben) und auf das neue
+// Jahr umgestellt. Tabs vor 2027 werden nie beschrieben. Idempotent: schreibt jedes Mal das ganze Jahr neu.
+import { admin, handle, json, requireUser, isCron, log, HttpError } from '../_shared/env.ts';
+import { sheetsApi } from '../_shared/google.ts';
+import { buildDayMap } from '../_shared/lib/stats.js';
+import { yearData, tabName, firstMonday, FIRST_YEAR } from '../_shared/lib/sheetBackup.js';
+import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.120.0';
+
+const berlinDay = (d = new Date()) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+const DATES_COL = 'AX';      // versteckte Datumsliste für den Wochenkalender
+const NOTES = 'BL3:BL14';    // „Bemerkung" je Monat
+
+type SheetProps = { sheetId: number; title: string; index: number };
+
+async function ensureTab(year: number): Promise<{ created: boolean }> {
+  const meta = await sheetsApi('', { query: { fields: 'sheets.properties(sheetId,title,index)' } });
+  const tabs: SheetProps[] = meta.sheets.map((s: { properties: SheetProps }) => s.properties);
+  if (tabs.some(t => t.title === tabName(year))) return { created: false };
+  const src = tabs.find(t => t.title === tabName(year - 1));
+  if (!src) throw new HttpError(409, `Vorlage „${tabName(year - 1)}" nicht gefunden`);
+  await sheetsApi(':batchUpdate', { method: 'POST', body: { requests: [{ duplicateSheet: {
+    sourceSheetId: src.sheetId, insertSheetIndex: src.index, newSheetName: tabName(year) } }] } });
+  const t = `'${tabName(year)}'`;
+  // Bemerkungen des Vorjahres leeren
+  await sheetsApi(`/values/${encodeURIComponent(`${t}!${NOTES}`)}:clear`, { method: 'POST', body: {} });
+  // Datumsliste: steht dort ein fester Startwert (keine Formel), auf den Montag vor Neujahr setzen
+  const col = await sheetsApi(`/values/${encodeURIComponent(`${t}!${DATES_COL}2:${DATES_COL}3`)}`, { query: { valueRenderOption: 'FORMULA' } });
+  const [first, second] = (col.values || []).map((r: unknown[]) => r[0]);
+  const literal = (v: unknown) => v != null && v !== '' && !String(v).startsWith('=');
+  if (literal(first)) {
+    const [y, m, d] = firstMonday(year).split('-');
+    const rows = literal(second) ? 400 : 1;   // ganze Liste fest eingetragen → komplett neu schreiben
+    const values = Array.from({ length: rows }, (_, i) => {
+      const x = new Date(Date.UTC(+y, +m - 1, +d + i));
+      return [x.toLocaleDateString('de-DE', { timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric' })];
+    });
+    if (rows > 1) {
+      const all = await sheetsApi(`/values/${encodeURIComponent(`${t}!${DATES_COL}2:${DATES_COL}500`)}`);
+      values.length = (all.values || []).length || 371;
+    }
+    await sheetsApi(`/values/${encodeURIComponent(`${t}!${DATES_COL}2`)}`, {
+      method: 'PUT', query: { valueInputOption: 'USER_ENTERED' }, body: { values } });
+  }
+  return { created: true };
+}
+
+async function backupYear(db: SupabaseClient, user: string, year: number) {
+  const from = `${year}-01-01`, to = `${year}-12-31`;
+  const [{ data: sessions, error: e1 }, { data: statuses, error: e2 }] = await Promise.all([
+    db.from('sessions').select('day, category, duration_s, distance_m').eq('user_id', user).gte('day', from).lte('day', to).range(0, 4999),
+    db.from('day_status').select('day, status').eq('user_id', user).gte('day', from).lte('day', to)
+  ]);
+  if (e1 || e2) throw new Error((e1 || e2)!.message);
+  const { created } = await ensureTab(year);
+  const data = yearData(year, buildDayMap(sessions || [], statuses || []), berlinDay());
+  const res = await sheetsApi('/values:batchUpdate', { method: 'POST', body: { valueInputOption: 'USER_ENTERED', data } });
+  const filled = data.reduce((n, b) => n + b.values.filter(r => r[1]).length, 0);
+  return { tab: tabName(year), angelegt: created, tage: filled, zellen: res.totalUpdatedCells };
+}
+
+Deno.serve(handle(async req => {
+  const db = admin();
+  const body = await req.json().catch(() => ({}));
+  const cron = await isCron(req);
+  const now = new Date(), thisYear = +berlinDay(now).slice(0, 4);
+  let users: string[], years: number[];
+  if (cron) {
+    const { data } = await db.from('sessions').select('user_id').limit(1);
+    users = [...new Set((data || []).map((r: { user_id: string }) => r.user_id))];
+    // Im Januar auch das Vorjahr nachziehen (letzte Dezembertage)
+    years = [thisYear, ...(berlinDay(now).slice(5, 7) === '01' ? [thisYear - 1] : [])].filter(y => y >= FIRST_YEAR);
+  } else {
+    users = [await requireUser(req)];
+    years = [Number(body.year) || Math.max(thisYear, FIRST_YEAR)];
+  }
+  if (years.some(y => y < FIRST_YEAR)) throw new HttpError(400, `Backup schreibt nur ab ${FIRST_YEAR}`);
+  if (!years.length) return json({ ok: true, cron, skipped: `Backup startet ${FIRST_YEAR}` });
+  const result: unknown[] = [];
+  for (const u of users) for (const y of years) {
+    try {
+      const r = await backupYear(db, u, y);
+      await log(db, u, 'sheet-backup', 'ok', r);
+      result.push(r);
+    } catch (e) {
+      await log(db, u, 'sheet-backup', 'error', { message: String((e as Error).message) });
+      if (!cron) throw e;
+      result.push({ year: y, error: (e as Error).message });
+    }
+  }
+  return json({ ok: true, cron, result });
+}));

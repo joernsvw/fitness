@@ -17,3 +17,6 @@ verify_jwt = false
 
 [functions.strava-upload]
 verify_jwt = false
+
+[functions.sheet-backup]
+verify_jwt = false

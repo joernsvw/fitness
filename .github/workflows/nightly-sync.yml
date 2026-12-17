@@ -1,6 +1,6 @@
 name: Nächtlicher Abgleich
 # Holt Strava und WHOOP der letzten 7 Tage nach (falls ein Webhook verloren ging)
-# und hält das Gratis-Supabase-Projekt aktiv.
+# und hält das Gratis-Supabase-Projekt aktiv. Danach Backup ins Google Sheet (ab 2027).
 on:
   schedule:
     - cron: '30 2 * * *'   # 03:30 Winterzeit / 04:30 Sommerzeit
@@ -17,3 +17,11 @@ jobs:
           hash=$(printf %s "$APP_SECRET" | sha256sum | cut -d' ' -f1)
           curl -sS --fail-with-body -X POST "https://gipkeigytjuoodhjcuyr.supabase.co/functions/v1/sync" \
             -H "Content-Type: application/json" -H "x-app-secret-sha256: $hash" -d '{"days":7}'
+      - name: Sheet-Backup
+        if: always()
+        env:
+          APP_SECRET: ${{ secrets.APP_SECRET }}
+        run: |
+          hash=$(printf %s "$APP_SECRET" | sha256sum | cut -d' ' -f1)
+          curl -sS --fail-with-body -X POST "https://gipkeigytjuoodhjcuyr.supabase.co/functions/v1/sheet-backup" \
+            -H "Content-Type: application/json" -H "x-app-secret-sha256: $hash" -d '{}'

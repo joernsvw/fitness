@@ -39,8 +39,17 @@ Der Workflow **Nächtlicher Abgleich** holt jede Nacht die letzten 7 Tage nach u
 
 **Strava-Basis-URL:** Ab 04.01.2027 nutzen die Funktionen `https://api-v3.strava.com` und fallen bei Problemen auf `https://www.strava.com/api/v3` zurück (läuft am 01.06.2027 aus). Mit dem Secret `STRAVA_API_BASE` lässt sich die URL fest einstellen.
 
-### 4. Claude, Google (spätere Etappen)
-Secrets kommen ebenfalls als GitHub-Secrets dazu und werden beim Deploy übertragen.
+### 4. Claude-Coach
+GitHub-Secret `ANTHROPIC_API_KEY`, danach Deploy-Workflow laufen lassen.
+
+### 5. Google-Sheet-Backup (Tab „Sport <Jahr>", ab 2027)
+1. [Google Cloud Console](https://console.cloud.google.com/): Projekt anlegen (z. B. „fitness-backup"), **Google Sheets API** aktivieren.
+2. **IAM & Verwaltung → Dienstkonten → Dienstkonto erstellen** (z. B. `sheet-backup`), keine Rollen. Danach **Schlüssel → Schlüssel hinzufügen → JSON**.
+3. Das Sport-Sheet mit der E-Mail des Dienstkontos (`…@….iam.gserviceaccount.com`) als **Bearbeiter** teilen. Das Konto sieht nur dieses Sheet.
+4. GitHub-Secrets: `GOOGLE_SERVICE_ACCOUNT` = kompletter Inhalt der JSON-Datei, `GOOGLE_SHEET_ID` = ID aus der Sheet-URL. Deploy-Workflow laufen lassen, JSON-Datei danach löschen.
+5. In der App **Mehr → Google-Sheet-Backup → Jetzt**: legt „Sport 2027" als Kopie von „Sport 2026" an (Formeln, Dropdowns, Farben bleiben), stellt die Daten auf 2027 um und füllt alle Tage bis heute. Danach läuft das Backup jede Nacht. Tabs vor 2027 werden nie beschrieben.
+
+Distanz und Zeit stehen als Formel wie von Hand getippt (`=Laufen+Rad+Schwimmen+Fußball`), weil die Monatssummen die Formeln auswerten. Mehrere Sportarten an einem Tag ergeben „Kombination", nur Kraft „anderer Sport". Ruhetag/Ausgebucht → „Nix", Krank → „Krank", Kater/Daydrinking → „Kater".
 
 ## Aufbau
 
@@ -53,6 +62,6 @@ js/lib/                                   reine Logik, auch für Edge Functions:
 js/views/                                 Heute, Verlauf, Plan, Coach, Mehr, Login
 js/ui/                                    Heatmap, Formulare, DOM-Helfer
 supabase/migrations/                      Datenbankschema mit RLS
-supabase/functions/                       Edge Functions: strava-auth, strava-webhook, whoop-auth, whoop-webhook, sync
+supabase/functions/                       Edge Functions: strava-auth, strava-webhook, whoop-auth, whoop-webhook, sync, coach, strava-upload, sheet-backup
 tests/                                    node:test
 ```
