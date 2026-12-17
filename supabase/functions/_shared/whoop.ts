@@ -24,7 +24,18 @@ export async function whoopToken(db: SupabaseClient, userId: string): Promise<st
   const { data: c } = await db.from('connections').select('*').eq('user_id', userId).eq('provider', 'whoop').single();
   if (!c) throw new Error('WHOOP nicht verbunden');
   if (c.expires_at && Date.parse(c.expires_at) - Date.now() > 120_000) return c.access_token;
-  const t = await whoopTokenRequest({ grant_type: 'refresh_token', refresh_token: c.refresh_token, scope: 'offline' });
+  if (!c.refresh_token) throw new Error('WHOOP neu verbinden: kein Refresh-Token gespeichert');
+  let t;
+  try {
+    t = await whoopTokenRequest({ grant_type: 'refresh_token', refresh_token: c.refresh_token, scope: 'offline' });
+  } catch (e) {
+    // Mehrere Webhooks/Syncs gleichzeitig: ein anderer Aufruf hat den Token schon erneuert und unseren entwertet.
+    await new Promise(r => setTimeout(r, 1500));
+    const { data: now } = await db.from('connections').select('access_token, refresh_token, expires_at').eq('user_id', userId).eq('provider', 'whoop').single();
+    if (now && now.refresh_token !== c.refresh_token && now.expires_at && Date.parse(now.expires_at) > Date.now()) return now.access_token;
+    throw new Error(`WHOOP neu verbinden (Mehr → WHOOP): Anmeldung abgelaufen. ${(e as Error).message.slice(0, 120)}`);
+  }
+  // Ein erfolgreicher Refresh entwertet den alten Token bei WHOOP, also immer sofort speichern
   await db.from('connections').update({
     access_token: t.access_token, refresh_token: t.refresh_token ?? c.refresh_token,
     expires_at: new Date(Date.now() + t.expires_in * 1000).toISOString()
