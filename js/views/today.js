@@ -55,22 +55,36 @@ export async function render(el, rerender) {
     const good = (b.diff > 0) === higherIsGood;
     return `<span class="delta ${good ? 'up' : 'down'}">${b.diff > 0 ? '↑' : '↓'} ${Math.round(Math.abs(b.diff))} ${unit} ggü. Ø</span>`;
   };
-  const RR = 34, RC = 2 * Math.PI * RR, score = recovery?.recovery_score;
+  // Drei Ringe nebeneinander wie auf dem WHOOP-Startbildschirm: Schlaf, Recovery, Belastung
+  const mini = (val, max, color, label, txt) => {
+    const r = 30, c = 2 * Math.PI * r, frac = val == null ? 0 : Math.max(0, Math.min(1, val / max));
+    return `<div class="mini"><svg class="ring xs" viewBox="0 0 72 72" aria-hidden="true"><circle class="bg" cx="36" cy="36" r="${r}"/>
+      ${val != null ? `<circle class="fg" cx="36" cy="36" r="${r}" stroke="${color}" stroke-dasharray="${c * frac} ${c}"/>` : ''}
+      <text x="36" y="42" text-anchor="middle" class="ringv">${txt}</text></svg><span>${label}</span></div>`;
+  };
+  const score = recovery?.recovery_score, sleep = recovery?.sleep_performance, strain = recovery?.day_strain;
   const recText = { green: 'Bereit für Belastung', yellow: 'Moderat belasten', red: 'Heute eher locker', none: '' }[zone];
   const recoveryHtml = recovery ? `
     <section class="card recovery">
-      <svg class="ring sm" viewBox="0 0 80 80" aria-hidden="true"><circle class="bg" cx="40" cy="40" r="${RR}"/>
-        ${score != null ? `<circle class="fg" cx="40" cy="40" r="${RR}" stroke="${zoneColor}" stroke-dasharray="${RC * score / 100} ${RC}"/>` : ''}
-        <text x="40" y="46" text-anchor="middle" class="ringv" fill="${zoneColor}">${score ?? '–'}%</text></svg>
-      <div class="recmain">
-        <div class="row" style="justify-content:space-between;align-items:baseline"><h2 style="margin:0">Recovery</h2><span class="muted small">${dayLabel(recovery.day)} · WHOOP</span></div>
-        <div class="small" style="color:${zoneColor};font-weight:600">${recText}</div>
-        <div class="recstats">
-          <div><b class="num">${recovery.hrv_ms ? Math.round(recovery.hrv_ms) : '–'}</b> <span class="muted small">HRV ms</span>${delta(hrv, 'ms', true)}</div>
-          <div><b class="num">${recovery.rhr ?? '–'}</b> <span class="muted small">Ruhepuls</span>${delta(rhr, 'bpm', false)}</div>
-        </div>
+      <div class="row" style="justify-content:space-between;align-items:baseline"><h2 style="margin:0">Recovery</h2><span class="muted small">${dayLabel(recovery.day)} · WHOOP</span></div>
+      <div class="minis">
+        ${mini(sleep, 100, '#8FB8DE', 'Schlaf', sleep != null ? `${sleep}%` : '–')}
+        ${mini(score, 100, zoneColor, 'Recovery', score != null ? `${score}%` : '–')}
+        ${mini(strain, 21, '#5FA8E8', 'Belastung', strain != null ? Number(strain).toLocaleString('de-DE', { maximumFractionDigits: 1 }) : '–')}
+      </div>
+      ${recText ? `<p class="small" style="color:${zoneColor};font-weight:600;margin:4px 0 0;text-align:center">${recText}</p>` : ''}
+      <div class="recstats">
+        <div><b class="num">${recovery.hrv_ms ? Math.round(recovery.hrv_ms) : '–'}</b> <span class="muted small">HRV ms</span>${delta(hrv, 'ms', true)}</div>
+        <div><b class="num">${recovery.rhr ?? '–'}</b> <span class="muted small">Ruhepuls</span>${delta(rhr, 'bpm', false)}</div>
       </div>
     </section>` : '';
+
+  // Frage an den Coach direkt von hier (wie „Ask a question" bei WHOOP)
+  const asks = ['Was soll ich heute trainieren?', 'Wie war meine Woche?'];
+  const coachHtml = `<section class="card ask">
+      <a class="askbar" href="#/coach"><span>Frag den Coach …</span><span aria-hidden="true">›</span></a>
+      <div class="chipset">${asks.map(q => `<a class="chip" href="#/coach?f=${encodeURIComponent(q)}">${esc(q)}</a>`).join('')}</div>
+    </section>`;
 
   el.innerHTML = `
     <section class="card">
@@ -86,6 +100,8 @@ export async function render(el, rerender) {
     </section>
 
     ${recoveryHtml}
+
+    ${coachHtml}
 
     ${todays.length ? `<section class="card"><h2>Heute gemacht</h2><ul class="list">${todays.map(sessionLine).join('')}</ul></section>` : ''}
 
