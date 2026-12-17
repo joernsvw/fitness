@@ -9,6 +9,7 @@ import { buildSessions } from './lib/merge.js';
 import { DEFAULT_EXERCISES } from './lib/strength.js';
 import { addDays } from './lib/dates.js';
 import { sheetToRows } from './lib/sheet.js';
+import { toRow, fromRow, toActivity } from './lib/rolle.js';
 
 const SUPABASE_JS = 'https://esm.sh/@supabase/supabase-js@2.120.0';
 
@@ -440,4 +441,35 @@ export async function proposeWeek(week_start, wishes) {
     };
   }
   return invoke('coach', { action: 'plan', week_start, wishes });
+}
+
+// ---------- Rolle ----------
+/** Rolle-Trainings, neueste zuerst */
+export async function rolleList() {
+  if (state.mode === 'demo') return (demo.rolle ||= []).slice().sort((a, b) => b.start - a.start);
+  return must(await sb.from('rolle_workouts').select('*').order('start_at', { ascending: false }).limit(200)).map(fromRow);
+}
+/** Training speichern (Rohdaten + Aktivität, Tag neu zusammenführen). Gibt die gespeicherte Version zurück. */
+export async function saveRolle(w) {
+  if (state.mode === 'demo') {
+    (demo.rolle ||= []).push({ ...w, dbId: `demo-rolle-${w.start}` });
+    const a = toActivity(w);
+    demo.sessions.push({ ...a, id: `demo-rolle-${w.start}`, title: a.name, day: localDay(a.start_at), sources: ['rolle'], activities: [] });
+    return { ...w, dbId: `demo-rolle-${w.start}` };
+  }
+  const act = must(await sb.from('activities').upsert(toActivity(w), { onConflict: 'user_id,source,external_id' }).select('id').single());
+  const row = must(await sb.from('rolle_workouts').upsert({ ...toRow(w), activity_id: act.id }, { onConflict: 'user_id,start_at' }).select('*').single());
+  await remergeDay(localDay(w.start));
+  return fromRow(row);
+}
+export async function deleteRolle(w) {
+  if (state.mode === 'demo') { demo.rolle = (demo.rolle || []).filter(x => x.start !== w.start); demo.sessions = demo.sessions.filter(s => s.id !== `demo-rolle-${w.start}`); return; }
+  must(await sb.from('activities').update({ deleted_at: new Date().toISOString() }).eq('source', 'rolle').eq('external_id', String(w.start)));
+  must(await sb.from('rolle_workouts').delete().eq('start_at', new Date(w.start).toISOString()));
+  await remergeDay(localDay(w.start));
+}
+/** Training per Strava-Upload-API hochladen (Strava muss verbunden sein) */
+export async function uploadRolle(w) {
+  if (state.mode === 'demo') throw new Error('Im Demo-Modus nicht verfügbar.');
+  return invoke('strava-upload', { id: w.dbId });
 }

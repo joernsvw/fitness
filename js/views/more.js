@@ -14,13 +14,13 @@ export async function render(el, rerender) {
     return `<li><span class="main"><div class="t">${label} <span style="color:${c ? 'var(--accent-2)' : 'var(--muted)'}">${c ? '●' : '○'}</span></div>
       <div class="m">${c ? `verbunden${c.last_sync_at ? ', zuletzt ' + fmtTs(c.last_sync_at) : ''}` : stage ? `kommt in Etappe ${stage}` : 'nicht verbunden'}</div></span>${btn}</li>`;
   };
-  const LOGNAME = { 'strava-sync': 'Strava-Abgleich', 'whoop-sync': 'WHOOP-Abgleich', 'strava-webhook': 'Strava neu', 'whoop-webhook': 'WHOOP neu', 'strava-connect': 'Strava verbunden', 'whoop-connect': 'WHOOP verbunden' };
+  const LOGNAME = { 'strava-sync': 'Strava-Abgleich', 'whoop-sync': 'WHOOP-Abgleich', 'strava-webhook': 'Strava neu', 'whoop-webhook': 'WHOOP neu', 'strava-connect': 'Strava verbunden', 'strava-upload': 'Rolle → Strava', 'strava-bestzeiten': 'Bestzeiten', 'whoop-connect': 'WHOOP verbunden' };
   el.innerHTML = `
     <section class="card">
       <h2>Bereiche</h2>
       <ul class="list">
         <li><a href="#/fortschritt"><span class="main"><div class="t">Kraft-Fortschritt</div><div class="m">1RM, Sätze je Muskelgruppe, Bestwerte</div></span><span class="r">›</span></a></li>
-        <li><a href="https://joernsvw.github.io/Rollentrainer/" target="_blank" rel="noopener"><span class="main"><div class="t">Rolle</div><div class="m">Bis Etappe 7 öffnet das die bisherige Rolle-App</div></span><span class="r">↗</span></a></li>
+        <li><a href="#/rolle"><span class="main"><div class="t">Rolle</div><div class="m">Rollentraining aufzeichnen, Upload zu Strava</div></span><span class="r">›</span></a></li>
         <li><span class="main"><div class="t">Trends</div><div class="m">Recovery, HRV, Umfang · ab Etappe 2</div></span></li>
         <li><span class="main"><div class="t">Coach-Kosten</div><div class="m" data-spend>…</div></span></li>
         <li><span class="main"><div class="t">Ernährung</div><div class="m">Platzhalter, kommt später</div></span></li>
@@ -52,7 +52,7 @@ export async function render(el, rerender) {
       <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
       <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
     </section>
-    <p class="muted small" style="text-align:center">Fitness · Version 0.7</p>`;
+    <p class="muted small" style="text-align:center">Fitness · Version 0.8</p>`;
   db.coachSpend().then(sp => { const m = $('[data-spend]', el); if (m) m.innerHTML = `${sp.month_usd.toFixed(2)} $ diesen Monat · Warnung ab ${sp.limit} $${sp.warn ? ' <span class="error">überschritten</span>' : ''}`; })
     .catch(() => { const m = $('[data-spend]', el); if (m) m.textContent = 'Coach noch nicht eingerichtet'; });
   const busy = (b, txt) => { b.disabled = true; b.textContent = txt; };
