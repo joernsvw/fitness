@@ -467,3 +467,24 @@ svg.dots + svg.dots { margin-top: 10px; }
 .skel i.short { width: 60%; }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .skel i { animation: none; } }
+
+/* Tageskopf auf „Heute“: Tag wählen, wischen, antippen zum Eintragen */
+.dayhead { touch-action: pan-y; }
+.daynav { display: flex; justify-content: space-between; align-items: center; margin: -6px -6px 6px; }
+.navbtn { background: none; border: 0; color: var(--text); font-size: 1.5rem; line-height: 1; width: 40px; height: 34px; border-radius: 10px; cursor: pointer; }
+.navbtn:disabled { opacity: .25; cursor: default; }
+.navbtn:not(:disabled):active { background: var(--panel-2); }
+button.today.tap { width: 100%; background: none; border: 0; padding: 4px; margin: -4px; border-radius: 14px; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: transform var(--t-press) var(--ease-out); }
+button.today.tap:active { transform: scale(.98); background: var(--panel-2); }
+.today .edit { font-size: .9rem; color: var(--muted); font-family: var(--body); }
+.ring .bg.empty { stroke-dasharray: 4 6; }
+.ring .plus { fill: var(--muted); font: 600 28px var(--body); }
+.weekstrip .wd button, .weekstrip .wd .np { display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; padding: 2px; color: inherit; font: inherit; cursor: pointer; border-radius: 10px; }
+.weekstrip .wd .np { cursor: default; opacity: .6; }
+.weekstrip .is-sel span { color: var(--text); font-weight: 700; }
+.weekstrip .is-sel i { outline: 2px solid var(--text); outline-offset: 2px; }
+.dayhead.slide-l > * { animation: slidein-l 220ms var(--ease-out); }
+.dayhead.slide-r > * { animation: slidein-r 220ms var(--ease-out); }
+@keyframes slidein-l { from { opacity: 0; transform: translateX(24px); } }
+@keyframes slidein-r { from { opacity: 0; transform: translateX(-24px); } }
+@media (prefers-reduced-motion: reduce) { .dayhead.slide-l > *, .dayhead.slide-r > * { animation: none; } }
