@@ -9,7 +9,12 @@ import { remerge } from './merge-db.ts';
 const BASE = 'https://personal.connectapi.garmin.com';
 const TOKEN_URL = `${BASE}/personalapitoken-service/personal-api/personal-api-key/token`;
 
-export const garminKey = () => (Deno.env.get('GARMIN_API_KEY') || '').trim();
+/** Schlüssel bevorzugt aus GARMIN_API_KEY_B64 (übersteht die .env-artige Auswertung der Supabase-CLI unverändert). */
+export function garminKey(): string {
+  const b64 = (Deno.env.get('GARMIN_API_KEY_B64') || '').trim();
+  if (b64) { try { return new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0))).trim(); } catch { /* Klartext nehmen */ } }
+  return (Deno.env.get('GARMIN_API_KEY') || '').trim();
+}
 
 async function fingerprint(s: string) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
@@ -23,10 +28,10 @@ export async function garminToken(): Promise<string> {
   if (cached && cached.until > Date.now()) return cached.token;
   const key = garminKey();
   if (!key) throw new Error('GitHub-Secret GARMIN_API_KEY fehlt');
-  const res = await fetch(TOKEN_URL, { method: 'POST', headers: { Authorization: `ApiKey ${key}`, Accept: 'text/plain, application/json' } });
+  const res = await fetch(TOKEN_URL, { method: 'POST', headers: { Authorization: `ApiKey ${key}`, Accept: '*/*' }   // wie Garmins eigener Client });
   const text = (await res.text()).trim();
   if (res.status === 401 || res.status === 403) throw new Error(`Garmin-Schlüssel abgelehnt (${res.status}). Abgelaufen? Neuen Schlüssel als GARMIN_API_KEY eintragen.`);
-  if (!res.ok) throw new Error(`Garmin-Token: ${res.status} ${text.slice(0, 160)}`);
+  if (!res.ok) throw new Error(`Garmin-Token: ${res.status} ${text.slice(0, 160)} (Schlüssel ${key.length} Zeichen)`);
   let token = text;
   if (text.startsWith('{')) { const j = JSON.parse(text); token = j.access_token || j.accessToken || j.token; }
   if (!token) throw new Error('Garmin-Token: leere Antwort');

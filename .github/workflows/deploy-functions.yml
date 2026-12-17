@@ -43,6 +43,7 @@ jobs:
           # Hash für den nächtlichen Abgleich (übersteht die .env-artige Auswertung der CLI unverändert)
           if [ -n "$APP_SECRET" ]; then args+=("APP_SECRET_SHA256=$(printf %s "$APP_SECRET" | sha256sum | cut -d' ' -f1)"); fi
           # JSON-Schlüssel als Base64 (Anführungszeichen und Zeilenumbrüche würden die .env-artige Auswertung nicht überstehen)
+          if [ -n "$GARMIN_API_KEY" ]; then args+=("GARMIN_API_KEY_B64=$(printf %s "$GARMIN_API_KEY" | base64 -w0)"); fi
           if [ -n "$GOOGLE_SERVICE_ACCOUNT" ]; then args+=("GOOGLE_SERVICE_ACCOUNT_B64=$(printf %s "$GOOGLE_SERVICE_ACCOUNT" | base64 -w0)"); fi
           if [ ${#args[@]} -gt 0 ]; then supabase secrets set --yes --project-ref "$PROJECT_REF" "${args[@]}"; fi
       - name: Functions deployen
