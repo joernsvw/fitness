@@ -5,7 +5,7 @@ import { dayLabel, localDay } from '../lib/dates.js';
 import * as db from '../db.js';
 
 export async function render(el, rerender) {
-  const [conns, injuries, notes, logs] = await Promise.all([db.connections().catch(() => []), db.injuries(), db.notes(15), db.syncLog().catch(() => [])]);
+  const [conns, injuries, notes, logs, backup] = await Promise.all([db.connections().catch(() => []), db.injuries(), db.notes(15), db.syncLog().catch(() => []), db.lastBackup().catch(() => null)]);
   const conn = p => conns.find(c => c.provider === p);
   const fmtTs = t => new Date(t).toLocaleString('de-DE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const connRow = (p, label, stage) => {
@@ -14,7 +14,11 @@ export async function render(el, rerender) {
     return `<li><span class="main"><div class="t">${label} <span style="color:${c ? 'var(--accent-2)' : 'var(--muted)'}">${c ? '●' : '○'}</span></div>
       <div class="m">${c ? `verbunden${c.last_sync_at ? ', zuletzt ' + fmtTs(c.last_sync_at) : ''}` : stage ? `kommt in Etappe ${stage}` : 'nicht verbunden'}</div></span>${btn}</li>`;
   };
-  const LOGNAME = { 'strava-sync': 'Strava-Abgleich', 'whoop-sync': 'WHOOP-Abgleich', 'strava-webhook': 'Strava neu', 'whoop-webhook': 'WHOOP neu', 'strava-connect': 'Strava verbunden', 'strava-upload': 'Rolle → Strava', 'strava-bestzeiten': 'Bestzeiten', 'whoop-connect': 'WHOOP verbunden' };
+  const LOGNAME = { 'strava-sync': 'Strava-Abgleich', 'whoop-sync': 'WHOOP-Abgleich', 'strava-webhook': 'Strava neu', 'whoop-webhook': 'WHOOP neu', 'strava-connect': 'Strava verbunden', 'strava-upload': 'Rolle → Strava', 'strava-bestzeiten': 'Bestzeiten', 'whoop-connect': 'WHOOP verbunden', 'sheet-backup': 'Sheet-Backup' };
+  const backupYear = Math.max(new Date().getFullYear(), 2027);
+  const backupRow = `<li><span class="main"><div class="t">Google-Sheet-Backup <span style="color:${backup?.status === 'ok' ? 'var(--accent-2)' : 'var(--muted)'}">${backup?.status === 'ok' ? '●' : '○'}</span></div>
+      <div class="m">${!backup ? `Tab „Sport ${backupYear}", jede Nacht` : backup.status === 'ok' ? `${esc(backup.detail?.tab || '')}, ${backup.detail?.tage ?? 0} Tage, zuletzt ${fmtTs(backup.created_at)}` : `<span class="error">${esc(backup.detail?.message || 'Fehler')}</span>`}</div></span>
+      ${db.state.mode === 'demo' ? '' : '<button class="btn ghost" data-backup>Jetzt</button>'}</li>`;
   el.innerHTML = `
     <section class="card">
       <h2>Bereiche</h2>
@@ -40,7 +44,7 @@ export async function render(el, rerender) {
 
     <section class="card">
       <h2>Verbindungen</h2>
-      <ul class="list">${connRow('strava', 'Strava')}${connRow('whoop', 'WHOOP')}${connRow('google', 'Google-Sheet-Backup', 8)}</ul>
+      <ul class="list">${connRow('strava', 'Strava')}${connRow('whoop', 'WHOOP')}${backupRow}</ul>
       ${conns.length ? `<div class="row" style="margin-top:10px;gap:8px"><button class="btn" data-sync style="flex:1">Jetzt synchronisieren</button><button class="btn ghost" data-hist style="flex:1">Verlauf importieren</button></div>
         <p class="small muted" data-histinfo style="margin:6px 0 0">Verlauf: holt alles ab 1.1.${new Date().getFullYear() - 1} Monat für Monat. Kann ein paar Minuten dauern, App dabei offen lassen.</p>` : ''}
       ${logs.length ? `<details style="margin-top:10px"><summary class="muted small">Protokoll</summary><ul class="list small">${logs.map(l => `<li><span class="main"><div>${esc(LOGNAME[l.kind] || l.kind)}${l.status === 'error' ? ' <span class="error">Fehler</span>' : ''}</div>
@@ -52,7 +56,7 @@ export async function render(el, rerender) {
       <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
       <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
     </section>
-    <p class="muted small" style="text-align:center">Fitness · Version 0.8</p>`;
+    <p class="muted small" style="text-align:center">Fitness · Version 0.9</p>`;
   db.coachSpend().then(sp => { const m = $('[data-spend]', el); if (m) m.innerHTML = `${sp.month_usd.toFixed(2)} $ diesen Monat · Warnung ab ${sp.limit} $${sp.warn ? ' <span class="error">überschritten</span>' : ''}`; })
     .catch(() => { const m = $('[data-spend]', el); if (m) m.textContent = 'Coach noch nicht eingerichtet'; });
   const busy = (b, txt) => { b.disabled = true; b.textContent = txt; };
@@ -71,6 +75,16 @@ export async function render(el, rerender) {
     try {
       const r = await db.syncNow({ days: 7 });
       toast(Object.entries(r.result || {}).map(([k, v]) => `${k === 'strava' ? 'Strava' : 'WHOOP'}: ${typeof v === 'number' ? v + ' Einheiten' : v}`).join(' · ') || 'Fertig');
+    } catch (e) { toast(e.message); }
+    rerender();
+  };
+  const bb = $('[data-backup]', el);
+  if (bb) bb.onclick = async () => {
+    busy(bb, '…');
+    try {
+      const r = await db.sheetBackup(backupYear);
+      const x = r.result?.[0] || {};
+      toast(`${x.tab}: ${x.angelegt ? 'Tab angelegt, ' : ''}${x.tage} Tage gesichert`);
     } catch (e) { toast(e.message); }
     rerender();
   };

@@ -1,0 +1,50 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { colName, monthRange, kmText, timeText, dayCells, yearData, firstMonday } from '../js/lib/sheetBackup.js';
+import { buildDayMap } from '../js/lib/stats.js';
+
+test('Spaltennamen und Monatsbereiche wie in „Sport 2026"', () => {
+  assert.equal(colName(0), 'A'); assert.equal(colName(25), 'Z'); assert.equal(colName(26), 'AA'); assert.equal(colName(48), 'AW');
+  assert.equal(monthRange(2027, 1), "'Sport 2027'!B3:E33");
+  assert.equal(monthRange(2027, 2), "'Sport 2027'!F3:I30");
+  assert.equal(monthRange(2027, 12), "'Sport 2027'!AT3:AW33");
+  assert.equal(monthRange(2028, 2), "'Sport 2028'!F3:I31");
+});
+
+test('Zahlen wie von Hand getippt', () => {
+  assert.equal(kmText(6050), '6,05'); assert.equal(kmText(0), '0'); assert.equal(kmText(102700), '102,70');
+  assert.equal(timeText(2152), 'TIME(0;35;52)'); assert.equal(timeText(20309), 'TIME(5;38;29)');
+});
+
+test('Tätigkeit, Distanz und Zeit pro Tag', () => {
+  const map = buildDayMap([
+    { day: '2027-01-01', category: 'laufen', distance_m: 6050, duration_s: 2152 },
+    { day: '2027-01-01', category: 'fussball', distance_m: 6940, duration_s: 5400 },
+    { day: '2027-01-02', category: 'laufen', distance_m: 9990, duration_s: 3000 },
+    { day: '2027-01-02', category: 'kraft', duration_s: 1800 },
+    { day: '2027-01-03', category: 'kraft', duration_s: 1800 },
+    { day: '2027-01-04', category: 'schwimmen', distance_m: 1700, duration_s: 2949 }
+  ], [{ day: '2027-01-05', status: 'kater' }, { day: '2027-01-06', status: 'ausgebucht' }]);
+  assert.deepEqual(dayCells(map.get('2027-01-01')), ['Kombination', '=6,05+0+0+6,94', '=TIME(0;35;52)+TIME(0;0;0)+TIME(0;0;0)+TIME(1;30;0)']);
+  assert.deepEqual(dayCells(map.get('2027-01-02')).slice(0, 2), ['Laufen', '=9,99+0+0+0']);
+  assert.deepEqual(dayCells(map.get('2027-01-03')), ['anderer Sport', '', '=TIME(0;30;0)']);
+  assert.equal(dayCells(map.get('2027-01-04'))[0], 'Schwimmen');
+  assert.deepEqual(dayCells(map.get('2027-01-05')), ['Kater', '', '']);
+  assert.deepEqual(dayCells(map.get('2027-01-06')), ['Nix', '', '']);
+  assert.deepEqual(dayCells(undefined), ['', '', '']);
+});
+
+test('Jahr: 12 Blöcke, Zukunft leer, nie vor 2027', () => {
+  const map = buildDayMap([{ day: '2027-03-10', category: 'rad', distance_m: 30010, duration_s: 3730 }], []);
+  const data = yearData(2027, map, '2027-03-10');
+  assert.equal(data.length, 12);
+  assert.equal(data[1].values.length, 28);
+  assert.deepEqual(data[2].values[9], ['10.03.2027', 'Fahrrad', '=0+30,01+0+0', '=TIME(0;0;0)+TIME(1;2;10)+TIME(0;0;0)+TIME(0;0;0)']);
+  assert.deepEqual(data[2].values[10], ['11.03.2027', '', '', '']);
+  assert.throws(() => yearData(2026, map, '2026-12-17'));
+});
+
+test('Wochenliste startet am Montag vor Neujahr', () => {
+  assert.equal(firstMonday(2026), '2025-12-29');
+  assert.equal(firstMonday(2027), '2026-12-28');
+});

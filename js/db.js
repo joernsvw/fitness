@@ -181,6 +181,8 @@ export async function connect(provider) {
 }
 export const disconnect = provider => invoke(`${provider}-auth`, { action: 'disconnect' });
 export const syncNow = (opts = {}) => invoke('sync', opts);
+/** Google-Sheet-Backup „Sport <Jahr>" jetzt schreiben (legt den Tab beim ersten Mal an). */
+export const sheetBackup = year => invoke('sheet-backup', { year });
 
 /**
  * Historien-Import monatsweise ab 1.1. des Vorjahres (kurze Aufrufe statt eines langen Jobs).
@@ -207,6 +209,10 @@ export async function importHistory(onStep, fromDay = `${new Date().getFullYear(
   }
   onStep?.(months.length, months.length, '');
   return total;
+}
+export async function lastBackup() {
+  if (state.mode === 'demo') return null;
+  return must(await sb.from('sync_log').select('status, detail, created_at').eq('kind', 'sheet-backup').order('created_at', { ascending: false }).limit(1))[0] || null;
 }
 export async function syncLog(limit = 8) {
   if (state.mode === 'demo') return [];
