@@ -11,6 +11,28 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.120.0';
 const berlinDay = (d = new Date()) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
 const DATES_COL = 'AX';      // versteckte Datumsliste für den Wochenkalender
 const NOTES = 'BL3:BL14';    // „Bemerkung" je Monat
+const CALENDAR = 'BP3:BV55'; // Wochenkalender: ein Datum pro Zelle (Mo–So), erste Woche in Zeile 3
+
+/** Datum → Seriennummer der Tabellenkalkulation (Tage seit 30.12.1899) */
+const serial = (iso: string) => Math.round((Date.parse(iso + 'T00:00:00Z') - Date.UTC(1899, 11, 30)) / 86400000);
+
+/**
+ * Wochenkalender auf das Jahr schieben: Die Zellen enthalten feste Daten (aus der Vorlage kopiert). Steht oben links
+ * nicht der Montag vor Neujahr, werden alle festen Daten um dieselbe Anzahl Tage verschoben (Vielfaches von 7,
+ * Wochentage bleiben). Formeln bleiben unberührt. Läuft bei jedem Backup, ändert aber nur, wenn nötig.
+ */
+async function alignCalendar(year: number) {
+  const range = `'${tabName(year)}'!${CALENDAR}`;
+  const cur = await sheetsApi(`/values/${encodeURIComponent(range)}`, { query: { valueRenderOption: 'FORMULA' } });
+  const rows: unknown[][] = cur.values || [];
+  const first = rows[0]?.[0];
+  if (typeof first !== 'number') return 0;
+  const shift = serial(firstMonday(year)) - first;
+  if (!shift || shift % 7) return 0;
+  const values = rows.map(r => r.map(v => typeof v === 'number' && v > 40000 ? v + shift : v));
+  await sheetsApi(`/values/${encodeURIComponent(range)}`, { method: 'PUT', query: { valueInputOption: 'USER_ENTERED' }, body: { values } });
+  return shift;
+}
 
 type SheetProps = { sheetId: number; title: string; index: number };
 
@@ -54,10 +76,11 @@ async function backupYear(db: SupabaseClient, user: string, year: number) {
   ]);
   if (e1 || e2) throw new Error((e1 || e2)!.message);
   const { created } = await ensureTab(year);
+  const kalender = await alignCalendar(year);
   const data = yearData(year, buildDayMap(sessions || [], statuses || []), berlinDay());
   const res = await sheetsApi('/values:batchUpdate', { method: 'POST', body: { valueInputOption: 'USER_ENTERED', data } });
   const filled = data.reduce((n, b) => n + b.values.filter(r => r[1]).length, 0);
-  return { tab: tabName(year), angelegt: created, tage: filled, zellen: res.totalUpdatedCells };
+  return { tab: tabName(year), angelegt: created, tage: filled, zellen: res.totalUpdatedCells, ...(kalender ? { kalender_tage: kalender } : {}) };
 }
 
 Deno.serve(handle(async req => {
