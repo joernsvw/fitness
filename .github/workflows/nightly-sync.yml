@@ -13,5 +13,7 @@ jobs:
         env:
           APP_SECRET: ${{ secrets.APP_SECRET }}
         run: |
+          if [ -z "$APP_SECRET" ]; then echo "::error::GitHub-Secret APP_SECRET fehlt"; exit 1; fi
+          hash=$(printf %s "$APP_SECRET" | sha256sum | cut -d' ' -f1)
           curl -sS --fail-with-body -X POST "https://gipkeigytjuoodhjcuyr.supabase.co/functions/v1/sync" \
-            -H "Content-Type: application/json" -H "x-app-secret: $APP_SECRET" -d '{"days":7}'
+            -H "Content-Type: application/json" -H "x-app-secret-sha256: $hash" -d '{"days":7}'

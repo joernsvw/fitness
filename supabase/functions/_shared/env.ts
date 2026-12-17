@@ -36,6 +36,27 @@ export async function requireUser(req: Request): Promise<string> {
   return data.user.id;
 }
 
+/**
+ * Nächtlicher Abgleich aus GitHub Actions. Verglichen wird der SHA-256 des GitHub-Secrets APP_SECRET:
+ * die Supabase-CLI liest `KEY=wert` wie eine .env-Zeile (Anführungszeichen, #, Leerzeichen), dadurch kann der
+ * Klartext in Supabase anders ankommen als in GitHub. Der Hex-Hash übersteht das unverändert.
+ * true = gültiger Cron-Aufruf, false = kein Cron-Header; falscher Header → 403.
+ */
+export async function isCron(req: Request): Promise<boolean> {
+  const sent = (req.headers.get('x-app-secret-sha256') || '').trim().toLowerCase();
+  const plain = req.headers.get('x-app-secret');
+  if (!sent && !plain) return false;
+  const expected = (Deno.env.get('APP_SECRET_SHA256') || '').trim().toLowerCase();
+  const ownHash = await sha256Hex(env('APP_SECRET'));
+  const ok = sent ? sent === expected || sent === ownHash : plain === env('APP_SECRET');
+  if (!ok) throw new HttpError(403, 'Cron-Schlüssel passt nicht. Edge Functions neu deployen, damit APP_SECRET_SHA256 gesetzt wird.');
+  return true;
+}
+async function sha256Hex(s: string) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
 export class HttpError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
 export function handle(fn: (req: Request) => Promise<Response>) {
