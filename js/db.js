@@ -186,6 +186,21 @@ export async function connect(provider) {
 }
 export const disconnect = provider => invoke(`${provider}-auth`, { action: 'disconnect' });
 export const syncNow = (opts = {}) => invoke('sync', opts);
+export const PROVIDER = { strava: 'Strava', whoop: 'WHOOP', garmin: 'Garmin', bestzeiten: 'Bestzeiten' };
+
+// ---------- Garmin & Workouts auf die Uhr (über Intervals.icu) ----------
+export const garminStatus = () => state.mode === 'demo'
+  ? Promise.resolve({ garmin: { eingerichtet: false, gueltig_bis: null }, intervals: { eingerichtet: false } })
+  : invoke('garmin', { action: 'status' });
+export const setGarminExpiry = date => invoke('garmin', { action: 'expiry', date });
+export const watchWorkouts = (from, to) => invoke('garmin', { action: 'workouts', from, to }).then(r => r.workouts);
+export const createWatchWorkout = w => invoke('garmin', { action: 'create', ...w }).then(r => r.workout);
+export const deleteWatchWorkout = id => invoke('garmin', { action: 'delete', id });
+/** Garmin-Tageswerte (VO2max, Wettkampfprognose) der letzten `days` Tage */
+export async function garminDaily(days = 400) {
+  if (state.mode === 'demo') return demo.garminRows || [];
+  return must(await sb.from('garmin_daily').select('*').gte('day', localDay(new Date(Date.now() - days * 86400000))).order('day').range(0, 999));
+}
 /** Google-Sheet-Backup „Sport <Jahr>" jetzt schreiben (legt den Tab beim ersten Mal an). */
 export const sheetBackup = year => invoke('sheet-backup', { year });
 
@@ -202,14 +217,17 @@ export async function importHistory(onStep, fromDay = `${new Date().getFullYear(
     months.push([d, n]);
     d = n;
   }
-  const total = { strava: 0, whoop: 0 };
+  const total = { strava: 0, whoop: 0, garmin: 0 };
   for (let i = 0; i < months.length; i++) {
     const [since, until] = months[i];
     onStep?.(i, months.length, since.slice(0, 7));
     const r = await syncNow({ since, until });
     for (const [k, v] of Object.entries(r.result || {})) {
-      if (typeof v !== 'number') throw new Error(`${k === 'strava' ? 'Strava' : 'WHOOP'} ${since.slice(0, 7)}: ${v}`);
-      total[k] += v;
+      if (typeof v !== 'number') {
+        if (k === 'garmin') { total.garminFehler = `${since.slice(0, 7)}: ${v}`; continue; }   // Garmin reicht evtl. nicht so weit zurück
+        throw new Error(`${PROVIDER[k] || k} ${since.slice(0, 7)}: ${v}`);
+      }
+      if (k in total) total[k] += v;
     }
   }
   onStep?.(months.length, months.length, '');

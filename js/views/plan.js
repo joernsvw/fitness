@@ -10,6 +10,13 @@ let from = null;
 const WD = ['', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
 const short = d => { const x = parseDay(d); return `${x.getUTCDate()}.${x.getUTCMonth() + 1}.`; };
 const PLAN_CATS = ['laufen', 'kraft', 'rad', 'schwimmen', 'sonstiges'];
+const WATCH_CATS = ['laufen', 'rad', 'schwimmen'];
+
+/** Vorlage für den Coach: geplante Einheit als strukturiertes Workout auf die Garmin-Uhr */
+export function watchPrompt(it) {
+  const what = [it.title, it.intensity, it.details].filter(Boolean).join(', ');
+  return `Leg mir für ${dayLabel(it.day, true)} (${it.day}) ein Workout auf die Uhr: ${what}.`;
+}
 
 /** Woche laden (auch für „Heute geplant") */
 export async function loadWeek(start) {
@@ -52,6 +59,7 @@ export async function render(el, rerender) {
       </div>
       ${from !== weekStart(today) ? '<p class="small" style="text-align:center;margin:10px 0 0"><button class="link" data-a="now" style="background:none;border:0;color:var(--accent-2)">Zur aktuellen Woche</button></p>' : ''}
     </section>
+    <section class="card" data-watch hidden></section>
     ${days.map(d => `
       <section class="card"${d.day === today ? ' style="border-color:var(--accent)"' : ''}>
         <div class="row" style="justify-content:space-between"><h2 style="margin:0">${WD[weekday(d.day)]}<span class="muted small" style="font-weight:400"> ${short(d.day)}</span></h2>
@@ -73,6 +81,26 @@ export async function render(el, rerender) {
   $$('[data-a]', el).forEach(b => b.onclick = act[b.dataset.a]);
   $$('[data-add]', el).forEach(b => b.onclick = () => flexSheet(null, b.dataset.add, reload));
   $$('[data-item]', el).forEach(b => b.onclick = () => itemSheet(items.find(i => i.key === b.dataset.item), reload));
+  watchCard($('[data-watch]', el), from, reload);
+}
+
+/** Workouts, die über Intervals.icu auf der Uhr liegen (nur wenn eingerichtet) */
+async function watchCard(box, start, reload) {
+  if (!box || db.state.mode === 'demo') return;
+  let list;
+  try { list = await db.watchWorkouts(start, addDays(start, 6)); } catch { return; }
+  box.hidden = false;
+  box.innerHTML = `<h2>Auf der Uhr</h2>
+    ${list.length ? `<ul class="list">${list.map(w => `<li><span class="main"><div class="t">${esc(w.name || 'Workout')}</div>
+      <div class="m">${dayLabel(w.tag)}${w.dauer_min ? ` · ${w.dauer_min} min` : ''}${w.km ? ` · ${String(w.km).replace('.', ',')} km` : ''}</div>
+      ${w.beschreibung ? `<details><summary class="small muted">Schritte</summary><pre class="small" style="white-space:pre-wrap;margin:4px 0 0">${esc(w.beschreibung)}</pre></details>` : ''}</span>
+      <button class="btn ghost" data-wdel="${esc(String(w.id))}" aria-label="Workout löschen">✕</button></li>`).join('')}</ul>`
+    : '<p class="muted small">Diese Woche keine Workouts auf der Uhr. Tipp auf eine geplante Einheit und dann „Als Workout auf die Uhr", oder frag den Coach.</p>'}`;
+  $$('[data-wdel]', box).forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { await db.deleteWatchWorkout(b.dataset.wdel); toast('Workout gelöscht'); } catch (e) { toast(e.message); }
+    reload();
+  });
 }
 
 /** Aktionen für einen geplanten Termin */
@@ -87,6 +115,7 @@ export function itemSheet(it, onDone) {
         <label class="field"><span>Verschieben auf</span><input type="date" name="day" value="${it.day}"></label>
         <button class="btn ghost block" data-x="move">Verschieben</button>
         <button class="btn ghost block" data-x="cancel" style="margin-top:8px">${it.category === 'fussball' ? 'Fällt aus' : 'Absagen'}</button>`}
+      ${!off && WATCH_CATS.includes(it.category) && it.day >= localDay(new Date()) ? '<button class="btn ghost block" data-x="watch" style="margin-top:8px">⌚ Als Workout auf die Uhr</button>' : ''}
       ${!it.virtual && it.kind === 'flexible' && !off ? '<button class="btn ghost block" data-x="edit" style="margin-top:8px">Bearbeiten</button>' : ''}
       ${it.virtual ? '<button class="btn danger block" data-x="end" style="margin-top:8px">Serie ab hier beenden</button>' : ''}
       ${!it.virtual && !it.recurring_event_id ? '<button class="btn danger block" data-x="del" style="margin-top:8px">Löschen</button>' : ''}
@@ -111,6 +140,7 @@ export function itemSheet(it, onDone) {
         if (it.category === 'fussball' && it.day >= localDay(new Date())) setTimeout(() => offerReplacement(it, onDone), 50);
       }, it.category === 'fussball' ? null : 'Abgesagt'),
       edit: () => { close(); flexSheet(it, it.day, onDone); },
+      watch: () => { close(); location.hash = '#/coach?f=' + encodeURIComponent(watchPrompt(it)); },
       end: () => done(() => db.endRecurring(it.recurring_event_id, addDays(it.day, -1)), 'Serie beendet'),
       del: () => done(() => db.deletePlanned(it.id), 'Gelöscht')
     };

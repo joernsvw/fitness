@@ -52,4 +52,7 @@ export async function render(el) {
     conv = r.conversation_id; msgs = r.messages || [];
   } catch (e) { msgs = []; }
   draw(false);
+  // Vorlage aus dem Plan („Als Workout auf die Uhr"): ins Eingabefeld, abschicken macht er selbst
+  const pre = new URLSearchParams(location.hash.split('?')[1] || '').get('f');
+  if (pre) { ta.value = pre; ta.oninput(); ta.focus(); history.replaceState(null, '', '#/coach'); }
 }

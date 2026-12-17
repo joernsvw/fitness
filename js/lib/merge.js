@@ -1,4 +1,4 @@
-// Zusammenführen von Rohaktivitäten (Strava, WHOOP, Rolle, manuell) zu Sessions.
+// Zusammenführen von Rohaktivitäten (Strava, Garmin, WHOOP, Rolle, manuell) zu Sessions.
 // Reine Funktionen: laufen im Browser, in Node-Tests und in der Edge Function.
 import { localDay } from './dates.js';
 
@@ -7,9 +7,9 @@ export const ROLLE_START_TOLERANCE_MS = 5 * 60 * 1000;
 export const FOOTBALL_DAY_GAP_MS = 90 * 60 * 1000;
 
 // Woher die Strecken-/Zeitwerte kommen (erste vorhandene Quelle gewinnt).
-const DISTANCE_PRIORITY = ['strava', 'rolle', 'manual', 'sheet', 'whoop'];
+const DISTANCE_PRIORITY = ['strava', 'garmin', 'rolle', 'manual', 'sheet', 'whoop'];
 // Woher Puls, Strain und Kalorien kommen.
-const HR_PRIORITY = ['whoop', 'rolle', 'strava', 'manual', 'sheet'];
+const HR_PRIORITY = ['whoop', 'rolle', 'strava', 'garmin', 'manual', 'sheet'];
 
 const ms = t => (t instanceof Date ? t.getTime() : new Date(t).getTime());
 
@@ -114,7 +114,8 @@ export function combineGroup(group) {
   // Titel: Strava-Name bevorzugt (dort benenne ich die Einheiten), beim Fußball der des Spiels/Trainings.
   const named = group.filter(a => a.name && a.source !== 'whoop');
   const real = named.filter(a => a.source !== 'sheet');
-  const pool = real.length ? real : named;
+  const notGarmin = real.filter(a => a.source !== 'garmin');   // Garmin-Namen sind generisch („Hamburg Laufen")
+  const pool = notGarmin.length ? notGarmin : real.length ? real : named;
   const main = pool.find(a => a.subtype && a.subtype !== 'aufwaermen' && a.subtype !== 'kombination') || pool.slice().sort((x, y) => (y.duration_s || 0) - (x.duration_s || 0))[0];
   const subtype = (group.find(a => a.subtype && a.subtype !== 'aufwaermen') || group.find(a => a.subtype) || {}).subtype || null;
 

@@ -1,9 +1,11 @@
 // Push-Benachrichtigungen (Web Push, VAPID, ohne Fremdbibliothek).
 // App (eingeloggt): { action: 'key' | 'subscribe' | 'unsubscribe' | 'test', subscription?, endpoint?, device? }
-// GitHub Action (x-app-secret-sha256): { job: 'abend', force? } – um 21 Uhr Berliner Zeit „Noch kein Training heute".
+// GitHub Action (x-app-secret-sha256): { job: 'abend', force? } – um 21 Uhr Berliner Zeit „Noch kein Training heute",
+// dazu 14/7/3/1/0 Tage vor Ablauf des Garmin-Schlüssels eine Erinnerung.
 import { admin, handle, json, requireUser, isCron, log, HttpError } from '../_shared/env.ts';
 import { generateVapid, sendPush } from '../_shared/lib/webpush.js';
 import { eveningMessage, berlinHour, REMINDER_HOUR } from '../_shared/lib/reminders.js';
+import { keyExpiryMessage } from '../_shared/lib/garmin.js';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.120.0';
 
 const SUBJECT = 'https://joernsvw.github.io/fitness/';
@@ -57,6 +59,13 @@ async function evening(db: SupabaseClient, force: boolean) {
     const r = msg ? await sendToUser(db, user, msg) : { erledigt: true };
     await log(db, user, 'push', 'ok', { job: 'abend', ...r });
     out[user.slice(0, 8)] = r;
+    const { data: g } = await db.from('connections').select('expires_at').eq('user_id', user).eq('provider', 'garmin').maybeSingle();
+    const keyMsg = keyExpiryMessage(g?.expires_at);
+    if (keyMsg) {
+      const k = await sendToUser(db, user, keyMsg);
+      await log(db, user, 'push', 'ok', { job: 'garmin-schluessel', ...k });
+      out[user.slice(0, 8) + '-garmin'] = k;
+    }
   }
   return out;
 }

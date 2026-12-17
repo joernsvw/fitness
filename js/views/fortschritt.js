@@ -4,6 +4,7 @@ import { exerciseHistory, records, muscleVolume, setsSummary } from '../lib/stre
 import { dayLabel, localDay, parseDay } from '../lib/dates.js';
 import * as db from '../db.js';
 import { fmtEffort, topEfforts, predictRaces } from '../lib/efforts.js';
+import { latestGarmin } from '../lib/garmin.js';
 
 const EFFORT_KM = { '5k': 5, '10k': 10, 'Half-Marathon': 21.0975, Marathon: 42.195 };
 const kg = v => (v == null ? '–' : `${String(v).replace('.', ',')} kg`);
@@ -19,13 +20,17 @@ function spark(values, w = 90, h = 26) {
 
 export async function render(el) {
   const today = localDay(new Date());
-  const [exercises, sets, efforts] = await Promise.all([db.exercises(), db.strengthSets(), db.bestEfforts()]);
+  const [exercises, sets, efforts, garminRows] = await Promise.all([db.exercises(), db.strengthSets(), db.bestEfforts(), db.garminDaily().catch(() => [])]);
   const year = Number(today.slice(0, 4));
   const runPRs = [['1k', '1 km'], ['5k', '5 km'], ['10k', '10 km'], ['Half-Marathon', 'Halbmarathon']].map(([n, label]) => ({
     label, all: topEfforts(efforts, n, { limit: 1 })[0], yr: topEfforts(efforts, n, { year, limit: 1 })[0]
   })).filter(x => x.all);
   const LABEL = { '1 mile': '1 Meile', '2 mile': '2 Meilen', '5k': '5 km', '10k': '10 km', '15k': '15 km', '10 mile': '10 Meilen', '20k': '20 km', 'Half-Marathon': 'Halbmarathon', Marathon: 'Marathon' };
   const preds = predictRaces(efforts);
+  const garmin = latestGarmin(garminRows);
+  const vo2 = garminRows.filter(r => r.vo2max != null);
+  const targets = ['5k', '10k', 'Half-Marathon', 'Marathon'].map(t => ({ t, own: preds.find(p => p.target === t), gar: garmin.race?.[t] || null })).filter(x => x.own || x.gar);
+  const pace = (sec, t) => `${fmtEffort(sec / EFFORT_KM[t])}/km`;
   const exById = new Map(exercises.map(e => [e.id, e]));
   const vol = muscleVolume(sets, exById, { today, weeks: 8 });
   const maxCell = Math.max(1, ...vol.rows.flatMap(r => r.counts));
@@ -47,11 +52,13 @@ export async function render(el) {
 
     <section class="card">
       <h2>Prognose</h2>
-      ${preds.length ? `<ul class="list">${preds.map(p => `<li><span class="main"><div class="t">${LABEL[p.target]}: ${fmtEffort(p.seconds)}</div>
-        <div class="m">aus ${LABEL[p.from.name] || p.from.name} in ${fmtEffort(p.from.elapsed_s)} am ${effDay(p.from)}</div></span>
-        <span class="r small muted">${fmtEffort(p.seconds / (EFFORT_KM[p.target]))}/km</span></li>`).join('')}</ul>
-        <p class="small muted" style="margin:8px 0 0">Hochrechnung nach Riegel aus deinen Bestleistungen der letzten 6 Monate. Für Halbmarathon und Marathon eher optimistisch, wenn dir die langen Läufe fehlen.</p>`
-      : '<p class="muted small">Braucht Bestleistungen der letzten 6 Monate von Strava.</p>'}
+      ${targets.length ? `<ul class="list">${targets.map(({ t, own, gar }) => `<li><span class="main"><div class="t">${LABEL[t]}: ${own ? fmtEffort(own.seconds) : fmtEffort(gar)}</div>
+        <div class="m">${own ? `aus ${LABEL[own.from.name] || own.from.name} in ${fmtEffort(own.from.elapsed_s)} am ${effDay(own.from)}` : 'Garmin-Prognose'}</div>
+        ${own && gar ? `<div class="m">Garmin: ${fmtEffort(gar)}</div>` : ''}</span>
+        <span class="r small muted">${pace(own ? own.seconds : gar, t)}</span></li>`).join('')}</ul>
+        <p class="small muted" style="margin:8px 0 0">Eigene Hochrechnung nach Riegel aus deinen Strava-Bestleistungen der letzten 6 Monate, für Halbmarathon und Marathon eher optimistisch, wenn dir die langen Läufe fehlen.${garmin.race ? ` Garmin-Prognose vom ${dayLabel(garmin.race.day)}.` : ''}</p>`
+      : '<p class="muted small">Braucht Bestleistungen der letzten 6 Monate von Strava oder die Prognose von Garmin.</p>'}
+      ${garmin.vo2max ? `<div class="row" style="justify-content:space-between;margin-top:10px"><span><b>VO2max ${String(garmin.vo2max.value).replace('.', ',')}</b> <span class="small muted">Garmin, ${dayLabel(garmin.vo2max.day)}</span></span>${spark(vo2.slice(-20).map(r => Number(r.vo2max)))}</div>` : ''}
     </section>
 
     <section class="card">
