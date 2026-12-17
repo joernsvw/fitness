@@ -100,3 +100,29 @@ export function predictRaces(rows, { now = new Date(), days = 180, targets = ['5
   }
   return out;
 }
+
+/**
+ * Verlauf einer Distanz: alle Zeiten nach Datum, mit Markierung, wann eine neue Bestzeit fiel.
+ * @returns {{ points: { start_at: string, elapsed_s: number, pr: boolean }[], byYear: { year: number, best: object, runs: object[] }[] }}
+ */
+export function effortHistory(rows, name) {
+  const list = rows.filter(r => r.name === name && Number(r.elapsed_s) > 0)
+    .sort((a, b) => String(a.start_at).localeCompare(String(b.start_at)));
+  let best = Infinity;
+  const points = list.map(r => {
+    const pr = r.elapsed_s < best;
+    if (pr) best = r.elapsed_s;
+    return { ...r, pr };
+  });
+  const years = new Map();
+  for (const r of list) {
+    const y = new Date(r.start_at).getUTCFullYear();
+    if (!years.has(y)) years.set(y, []);
+    years.get(y).push(r);
+  }
+  const byYear = [...years.entries()].sort((a, b) => b[0] - a[0]).map(([year, runs]) => {
+    const sorted = runs.slice().sort((a, b) => a.elapsed_s - b.elapsed_s);
+    return { year, best: sorted[0], runs: runs.slice().sort((a, b) => String(b.start_at).localeCompare(String(a.start_at))) };
+  });
+  return { points, byYear };
+}

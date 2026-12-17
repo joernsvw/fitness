@@ -10,7 +10,7 @@ export function enterView(el) {
   if (reduced()) return;
   const items = [...el.children];
   items.forEach((c, i) => c.style.setProperty('--i', Math.min(i, MAX_STAGGER)));
-  el.querySelectorAll('.list').forEach(list =>
+  el.querySelectorAll('.list, .wklog').forEach(list =>
     [...list.children].forEach((li, i) => li.style.setProperty('--j', Math.min(i, MAX_STAGGER))));
   el.classList.remove('enter');
   void el.offsetWidth; // Neustart der Animation erzwingen

@@ -327,3 +327,45 @@ svg.rchart { display: block; width: 100%; height: 120px; margin: 4px 0 14px; }
 .rsum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 8px; margin-bottom: 8px; }
 .rsum .v { font-family: var(--num); font-weight: 600; font-size: 1.6rem; line-height: 1.05; }
 .btn.rsm { padding: 6px 10px; font-size: .88rem; }
+
+/* Wochen-Log (Verlauf): Blasen nach Dauer, Farbe = Hauptsportart, Ring = zweite Sportart */
+.wkdays { display: grid; grid-template-columns: repeat(7, 1fr); align-items: center; justify-items: center; }
+.wklabels { font-size: .72rem; color: var(--muted); padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.wk { padding: 10px 0 8px; border-bottom: 1px solid var(--line); }
+.wk:last-child { border-bottom: 0; }
+.wk.now .wkhead span:first-child { color: var(--accent-2); }
+.wkhead { display: flex; justify-content: space-between; font-size: .84rem; margin-bottom: 6px; }
+.wkhead .muted { font-family: var(--num); font-size: .95rem; }
+.bub { height: 44px; width: 100%; display: grid; place-items: center; background: none; border: 0; padding: 0; }
+.bub i { display: grid; place-items: center; width: var(--s, 5px); height: var(--s, 5px); border-radius: 50%;
+  background: var(--line); color: #1d231f; font: 600 .74rem/1 var(--num); font-style: normal;
+  transition: transform var(--t-press) var(--ease-out); }
+button.bub:active i { transform: scale(.9); }
+.bub.fut i { background: transparent; border: 1px dashed var(--line); width: 6px; height: 6px; }
+#view.enter .wk { animation: rise var(--t-in) var(--ease-out) both; animation-delay: calc(var(--j, 0) * 30ms); }
+
+/* Monats-Überschriften in Listen */
+.list li.mhead { position: sticky; top: 0; z-index: 1; background: var(--panel); padding: 12px 0 6px; font-size: .78rem;
+  text-transform: uppercase; letter-spacing: .05em; color: var(--muted); border-bottom: 1px solid var(--line); }
+
+/* Bestzeiten-Verlauf */
+.effchart { width: 100%; height: auto; display: block; margin: 6px 0 4px; }
+.effchart .grid { stroke: var(--line); stroke-width: 1; }
+.effchart .ln { fill: none; stroke: var(--c-laufen); stroke-width: 2; stroke-linejoin: round; }
+.effchart .pt { fill: var(--panel); stroke: var(--muted); stroke-width: 1.5; }
+.effchart .pt.pr { fill: var(--c-fussball); stroke: var(--c-fussball); }
+.effchart text { fill: var(--muted); font: 11px var(--num); }
+.prbig { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.prbig b { font: 600 2.2rem/1 var(--num); }
+.medal { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--c-fussball); color: #1d231f; font: 700 .7rem var(--num); }
+
+/* Kraft: Pause zwischen erledigten Sätzen, Fortschritt je Übung */
+.restgap { text-align: center; font: .74rem var(--num); color: var(--muted); margin: -2px 0; }
+.restgap span { border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; }
+.exprog { font: 600 .9rem var(--num); color: var(--muted); }
+.exprog.full { color: var(--accent-2); }
+
+/* Plan: Fortschrittsbalken der Woche */
+.wkprog { height: 6px; border-radius: 99px; background: var(--empty); overflow: hidden; margin: 8px auto 0; max-width: 180px; }
+.wkprog i { display: block; height: 100%; width: var(--p, 0%); background: var(--accent); border-radius: inherit;
+  transition: width var(--t-in) var(--ease-out); }

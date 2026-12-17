@@ -321,7 +321,9 @@ export async function bestEfforts() {
       { name: '1k', elapsed_s: 212, start_at: d(1, 6), activity_external_id: 'demo1' },
       { name: '5k', elapsed_s: 1145, start_at: d(1, 6), activity_external_id: 'demo1' },
       { name: '5k', elapsed_s: 1201, start_at: d(1, 40), activity_external_id: 'demo2' },
-      { name: '10k', elapsed_s: 2480, start_at: d(1, 40), activity_external_id: 'demo2' }
+      { name: '10k', elapsed_s: 2480, start_at: d(1, 40), activity_external_id: 'demo2' },
+      ...[[1290, 420], [1262, 360], [1275, 300], [1238, 240], [1250, 180], [1219, 120], [1230, 80]].map(([s, days], i) =>
+        ({ name: '5k', elapsed_s: s, start_at: d(1, days), activity_external_id: `demo5k${i}` }))
     ];
   }
   const { data, error } = await sb.from('best_efforts').select('name, elapsed_s, start_at, activity_external_id').order('elapsed_s').range(0, 4999);
