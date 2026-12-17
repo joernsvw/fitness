@@ -193,6 +193,7 @@ export const garminStatus = () => state.mode === 'demo'
   ? Promise.resolve({ garmin: { eingerichtet: false, gueltig_bis: null }, intervals: { eingerichtet: false } })
   : invoke('garmin', { action: 'status' });
 export const setGarminExpiry = date => invoke('garmin', { action: 'expiry', date });
+export const garminRelayKey = () => invoke('garmin', { action: 'relay_key' });
 export const watchWorkouts = (from, to) => invoke('garmin', { action: 'workouts', from, to }).then(r => r.workouts);
 export const createWatchWorkout = w => invoke('garmin', { action: 'create', ...w }).then(r => r.workout);
 export const deleteWatchWorkout = id => invoke('garmin', { action: 'delete', id });

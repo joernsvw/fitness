@@ -114,7 +114,7 @@ export function keyExpiryMessage(expiresAt, now = new Date()) {
   if (!e || !KEY_PUSH_DAYS.includes(e.days)) return null;
   return {
     title: e.days ? `Garmin-Schlüssel läuft in ${e.days === 1 ? '1 Tag' : e.days + ' Tagen'} ab` : 'Garmin-Schlüssel läuft heute ab',
-    body: 'Neuen Schlüssel in Garmin Connect erstellen und als GitHub-Secret GARMIN_API_KEY eintragen.',
+    body: 'Neuen Schlüssel in Garmin Connect erstellen und als GitHub-Secret GARMIN_API_KEY und im Apps Script eintragen.',
     url: './#/mehr',
     tag: 'garmin-key'
   };
