@@ -210,6 +210,36 @@ export async function importHistory(onStep, fromDay = `${new Date().getFullYear(
   onStep?.(months.length, months.length, '');
   return total;
 }
+// ---------- Push-Benachrichtigungen ----------
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+/** 'unsupported' | 'install' (iPhone: erst zum Home-Bildschirm) | 'denied' | 'on' | 'off' */
+export async function pushState() {
+  if (state.mode === 'demo') return 'unsupported';
+  if (!pushSupported()) return isIOS() && !standalone() ? 'install' : 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  const reg = await navigator.serviceWorker.getRegistration();
+  return (await reg?.pushManager.getSubscription()) ? 'on' : 'off';
+}
+export async function pushEnable() {
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Benachrichtigungen nicht erlaubt');
+  const reg = await navigator.serviceWorker.ready;
+  const { publicKey } = await invoke('push', { action: 'key' });
+  const raw = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((publicKey.length + 3) % 4)), c => c.charCodeAt(0));
+  const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+  const device = isIOS() ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Browser';
+  await invoke('push', { action: 'subscribe', subscription: sub.toJSON(), device });
+}
+export async function pushDisable() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = await reg?.pushManager.getSubscription();
+  if (!sub) return;
+  await invoke('push', { action: 'unsubscribe', endpoint: sub.endpoint }).catch(() => {});
+  await sub.unsubscribe();
+}
+export const pushTest = () => invoke('push', { action: 'test' });
+
 export async function lastBackup() {
   if (state.mode === 'demo') return null;
   return must(await sb.from('sync_log').select('status, detail, created_at').eq('kind', 'sheet-backup').order('created_at', { ascending: false }).limit(1))[0] || null;

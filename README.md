@@ -51,6 +51,10 @@ GitHub-Secret `ANTHROPIC_API_KEY`, danach Deploy-Workflow laufen lassen.
 
 Distanz und Zeit stehen als Formel wie von Hand getippt (`=Laufen+Rad+Schwimmen+Fußball`), weil die Monatssummen die Formeln auswerten. Mehrere Sportarten an einem Tag ergeben „Kombination"; Kraft ist dabei der 5. Teil der Zeit-Formel (`=TIME(Lauf)+TIME(Rad)+TIME(Schwimm)+TIME(Fußball)+TIME(Kraft)`), die Distanz bleibt 4-teilig. Nur Kraft → „Kraft", Sonstiges → „anderer Sport". Ruhetag/Ausgebucht → „Nix", Krank → „Krank", Kater/Daydrinking → „Kater".
 
+### 6. Push-Benachrichtigungen
+
+Migration `20261217000000_push.sql` einspielen, dann in der App unter **Mehr → Verbindungen → Benachrichtigungen** einschalten (auf dem iPhone erst über Teilen → „Zum Home-Bildschirm" installieren). Kein Secret nötig: Die Funktion `push` erzeugt den VAPID-Schlüssel beim ersten Aufruf selbst und speichert ihn in `app_keys` (nur Service-Rolle). Die Action „Abend-Erinnerung" ruft die Funktion um 19 und 20 Uhr UTC auf; gesendet wird nur um 21 Uhr Berliner Zeit und nur, wenn heute weder Training noch Tagesstatus eingetragen ist.
+
 ## Aufbau
 
 ```
