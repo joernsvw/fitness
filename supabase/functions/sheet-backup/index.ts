@@ -10,8 +10,8 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.120.0';
 
 const berlinDay = (d = new Date()) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
 const DATES_COL = 'AX';      // versteckte Datumsliste für den Wochenkalender
-const NOTES = 'BL3:BL14';    // „Bemerkung" je Monat
-const CALENDAR = 'BP3:BV55'; // Wochenkalender: ein Datum pro Zelle (Mo–So), erste Woche in Zeile 3
+const NOTES = 'BN3:BN14';    // „Bemerkung" je Monat
+const CALENDAR = 'BR3:BX55'; // Wochenkalender: ein Datum pro Zelle (Mo–So), erste Woche in Zeile 3
 
 /** Datum → Seriennummer der Tabellenkalkulation (Tage seit 30.12.1899) */
 const serial = (iso: string) => Math.round((Date.parse(iso + 'T00:00:00Z') - Date.UTC(1899, 11, 30)) / 86400000);
