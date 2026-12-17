@@ -28,7 +28,7 @@ export async function garminToken(): Promise<string> {
   if (cached && cached.until > Date.now()) return cached.token;
   const key = garminKey();
   if (!key) throw new Error('GitHub-Secret GARMIN_API_KEY fehlt');
-  const res = await fetch(TOKEN_URL, { method: 'POST', headers: { Authorization: `ApiKey ${key}`, Accept: '*/*' }   // wie Garmins eigener Client });
+  const res = await fetch(TOKEN_URL, { method: 'POST', headers: { Authorization: `ApiKey ${key}`, Accept: '*/*' } });   // Accept wie Garmins eigener Client
   const text = (await res.text()).trim();
   if (res.status === 401 || res.status === 403) throw new Error(`Garmin-Schlüssel abgelehnt (${res.status}). Abgelaufen? Neuen Schlüssel als GARMIN_API_KEY eintragen.`);
   if (!res.ok) throw new Error(`Garmin-Token: ${res.status} ${text.slice(0, 160)} (Schlüssel ${key.length} Zeichen)`);
