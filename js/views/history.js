@@ -84,7 +84,8 @@ export async function render(el, rerender) {
 
     <section class="card">
       <h2>Einheiten</h2>
-      <ul class="list">${groupedSessions(filtered.slice(0, 60)) || '<li class="muted">Keine Einheiten für diese Auswahl.</li>'}</ul>
+      <ul class="list" data-units>${groupedSessions(filtered.slice(0, 15)) || '<li class="muted">Keine Einheiten für diese Auswahl.</li>'}</ul>
+      ${filtered.length > 15 ? `<button class="btn ghost block" data-more style="margin-top:8px">Weitere anzeigen (${Math.min(filtered.length, 100) - 15})</button>` : ''}
     </section>`;
 
   bindMenu(el, 'sel', v => { ui.sel = v; localStorage.setItem('fitness.verlauf.sel', v); rerender(); });
@@ -107,6 +108,8 @@ export async function render(el, rerender) {
   const bySession = id => sessions.find(s => String(s.id) === id);
   const bindSessions = root => $$('[data-session]', root).forEach(b => b.onclick = () => { const x = bySession(b.dataset.session); sessionSheet(x, rerender, sessions.filter(o => o.day === x.day)); });
   bindSessions(el);
+  const more = $('[data-more]', el);
+  if (more) more.onclick = () => { $('[data-units]', el).innerHTML = groupedSessions(filtered.slice(0, 100)); bindSessions($('[data-units]', el)); more.remove(); };
 
   const showDay = day => {
     const list = sessions.filter(s => s.day === day);

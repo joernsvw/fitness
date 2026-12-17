@@ -62,7 +62,7 @@ export async function render(el, rerender) {
     </section>
     <section class="card" data-watch hidden></section>
     ${days.map(d => `
-      <section class="card"${d.day === today ? ' style="border-color:var(--accent)"' : ''}>
+      <section class="card pday${d.day === today ? ' is-today' : d.day < today ? ' is-past' : ''}">
         <div class="row" style="justify-content:space-between"><h2 style="margin:0">${WD[weekday(d.day)]}<span class="muted small" style="font-weight:400"> ${short(d.day)}</span></h2>
           <button class="btn ghost" data-add="${d.day}" style="padding:6px 12px" aria-label="Einheit am ${WD[weekday(d.day)]} planen">+</button></div>
         ${d.warnings.map(w => `<p class="small" style="color:var(--warn);margin:6px 0 0">⚠ ${esc(w)}</p>`).join('')}
