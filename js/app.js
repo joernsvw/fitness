@@ -9,7 +9,7 @@ const VIEWS = {
   coach: { title: 'Coach', load: () => import('./views/coach.js') },
   mehr: { title: 'Mehr', load: () => import('./views/more.js') },
   kraft: { title: 'Krafttraining', tab: 'heute', load: () => import('./views/kraft.js') },
-  fortschritt: { title: 'Kraft-Fortschritt', tab: 'mehr', load: () => import('./views/fortschritt.js') },
+  fortschritt: { title: 'Leistung', tab: 'mehr', load: () => import('./views/fortschritt.js') },
   rolle: { title: 'Rolle', tab: 'heute', load: () => import('./views/rolle.js') },
   trends: { title: 'Trends', tab: 'mehr', load: () => import('./views/trends.js') }
 };

@@ -3,8 +3,9 @@ import { esc, $$, openSheet } from '../ui/dom.js';
 import { exerciseHistory, records, muscleVolume, setsSummary } from '../lib/strength.js';
 import { dayLabel, localDay, parseDay } from '../lib/dates.js';
 import * as db from '../db.js';
-import { fmtEffort, topEfforts } from '../lib/efforts.js';
+import { fmtEffort, topEfforts, predictRaces } from '../lib/efforts.js';
 
+const EFFORT_KM = { '5k': 5, '10k': 10, 'Half-Marathon': 21.0975, Marathon: 42.195 };
 const kg = v => (v == null ? '–' : `${String(v).replace('.', ',')} kg`);
 
 /** Kleine Linie für den 1RM-Verlauf. */
@@ -23,6 +24,8 @@ export async function render(el) {
   const runPRs = [['1k', '1 km'], ['5k', '5 km'], ['10k', '10 km'], ['Half-Marathon', 'Halbmarathon']].map(([n, label]) => ({
     label, all: topEfforts(efforts, n, { limit: 1 })[0], yr: topEfforts(efforts, n, { year, limit: 1 })[0]
   })).filter(x => x.all);
+  const LABEL = { '1 mile': '1 Meile', '2 mile': '2 Meilen', '5k': '5 km', '10k': '10 km', '15k': '15 km', '10 mile': '10 Meilen', '20k': '20 km', 'Half-Marathon': 'Halbmarathon', Marathon: 'Marathon' };
+  const preds = predictRaces(efforts);
   const exById = new Map(exercises.map(e => [e.id, e]));
   const vol = muscleVolume(sets, exById, { today, weeks: 8 });
   const maxCell = Math.max(1, ...vol.rows.flatMap(r => r.counts));
@@ -40,6 +43,15 @@ export async function render(el) {
         <div class="m">${effDay(p.all)}${p.yr && p.yr !== p.all ? ` · ${year}: ${fmtEffort(p.yr.elapsed_s)}` : ''}</div></span></li>`).join('')}</ul>
         <p class="small muted" style="margin:8px 0 0">Von Strava gemessen, auch schnellste Teilstücke längerer Läufe.</p>`
       : '<p class="muted small">Kommen von Strava, sobald es verbunden ist.</p>'}
+    </section>
+
+    <section class="card">
+      <h2>Prognose</h2>
+      ${preds.length ? `<ul class="list">${preds.map(p => `<li><span class="main"><div class="t">${LABEL[p.target]}: ${fmtEffort(p.seconds)}</div>
+        <div class="m">aus ${LABEL[p.from.name] || p.from.name} in ${fmtEffort(p.from.elapsed_s)} am ${effDay(p.from)}</div></span>
+        <span class="r small muted">${fmtEffort(p.seconds / (EFFORT_KM[p.target]))}/km</span></li>`).join('')}</ul>
+        <p class="small muted" style="margin:8px 0 0">Hochrechnung nach Riegel aus deinen Bestleistungen der letzten 6 Monate. Für Halbmarathon und Marathon eher optimistisch, wenn dir die langen Läufe fehlen.</p>`
+      : '<p class="muted small">Braucht Bestleistungen der letzten 6 Monate von Strava.</p>'}
     </section>
 
     <section class="card">
