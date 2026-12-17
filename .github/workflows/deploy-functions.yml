@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.6.0   # fest, „latest" fragt die GitHub-API und scheitert am Rate-Limit
       - name: Gemeinsame Logik bereitstellen
         run: rm -rf supabase/functions/_shared/lib && cp -r js/lib supabase/functions/_shared/lib
       - name: Secrets nach Supabase übertragen
