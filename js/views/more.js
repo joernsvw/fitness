@@ -4,6 +4,7 @@ import { DAY_STATUS } from '../lib/sports.js';
 import { dayLabel, localDay } from '../lib/dates.js';
 import * as db from '../db.js';
 import { keyExpiry } from '../lib/garmin.js';
+import { loading, withLoading, copied } from '../ui/buttons.js';
 
 export async function render(el, rerender) {
   const [conns, injuries, notes, logs, backup, push] = await Promise.all([db.connections().catch(() => []), db.injuries(), db.notes(15), db.syncLog().catch(() => []), db.lastBackup().catch(() => null), db.pushState().catch(() => 'unsupported')]);
@@ -78,28 +79,24 @@ export async function render(el, rerender) {
       <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
       <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
     </section>
-    <p class="muted small" style="text-align:center">Fitness · Version 0.15</p>`;
+    <p class="muted small" style="text-align:center">Fitness · Version 0.16</p>`;
   db.coachSpend().then(sp => { const m = $('[data-spend]', el); if (m) m.innerHTML = `${sp.month_usd.toFixed(2)} $ diesen Monat · Warnung ab ${sp.limit} $${sp.warn ? ' <span class="error">überschritten</span>' : ''}`; })
     .catch(() => { const m = $('[data-spend]', el); if (m) m.textContent = 'Coach noch nicht eingerichtet'; });
   const busy = (b, txt) => { b.disabled = true; b.textContent = txt; };
-  $$('[data-con]', el).forEach(b => b.onclick = async () => {
-    busy(b, '…');
-    try { await db.connect(b.dataset.con); } catch (e) { toast(e.message); b.disabled = false; b.textContent = 'Verbinden'; }
-  });
-  $$('[data-dis]', el).forEach(b => b.onclick = async () => {
-    busy(b, '…');
-    try { await db.disconnect(b.dataset.dis); toast('Getrennt'); } catch (e) { toast(e.message); }
-    rerender();
-  });
-  const sb = $('[data-sync]', el);
-  if (sb) sb.onclick = async () => {
-    busy(sb, 'Synchronisiere …');
-    try {
-      const r = await db.syncNow({ days: 7 });
-      toast(Object.entries(r.result || {}).map(([k, v]) => `${db.PROVIDER[k] || k}: ${typeof v === 'number' ? v + (k === 'bestzeiten' ? '' : ' Einheiten') : v}`).join(' · ') || 'Fertig');
-    } catch (e) { toast(e.message); }
-    rerender();
+  // Ladekreis → Haken; bei Fehler wackelt der Button
+  const press = (b, fn, after = rerender) => async () => {
+    try { const msg = await withLoading(b, fn); if (msg) toast(msg); after?.(); } catch (e) { toast(e.message); }
   };
+  $$('[data-con]', el).forEach(b => b.onclick = async () => {
+    const l = loading(b);
+    try { await db.connect(b.dataset.con); } catch (e) { toast(e.message); l.fail(); }
+  });
+  $$('[data-dis]', el).forEach(b => b.onclick = press(b, async () => { await db.disconnect(b.dataset.dis); return 'Getrennt'; }));
+  const sb = $('[data-sync]', el);
+  if (sb) sb.onclick = press(sb, async () => {
+    const r = await db.syncNow({ days: 7 });
+    return Object.entries(r.result || {}).map(([k, v]) => `${db.PROVIDER[k] || k}: ${typeof v === 'number' ? v + (k === 'bestzeiten' ? '' : ' Einheiten') : v}`).join(' · ') || 'Fertig';
+  });
   const rl = $('[data-relay]', el);
   if (rl) rl.onclick = () => openSheet('Garmin-Token-Relay', (box, close) => {
     box.innerHTML = `<p class="small" style="margin-top:0">Garmin gibt Cloud-Servern keinen Token. Ein Google Apps Script holt ihn alle 12 Stunden und gibt ihn an die App.
@@ -108,14 +105,13 @@ export async function render(el, rerender) {
       <button class="btn primary block" data-rk>${gs.garmin.relay ? 'Neuen Relay-Schlüssel erzeugen' : 'Relay-Schlüssel erzeugen'}</button>
       <div data-rkout></div>`;
     $('[data-rk]', box).onclick = async e => {
-      e.target.disabled = true;
       try {
-        const { key } = await db.garminRelayKey();
+        const { key } = await withLoading(e.currentTarget, () => db.garminRelayKey());
         $('[data-rkout]', box).innerHTML = `<p class="small">Nur jetzt sichtbar. Kopieren und im Apps Script unter Script-Properties als <b>RELAY_KEY</b> eintragen:</p>
           <input readonly value="${esc(key)}" style="width:100%;font-family:monospace" data-rkv><button class="btn ghost block" data-rkc style="margin-top:8px">Kopieren</button>`;
-        $('[data-rkc]', box).onclick = async () => { await navigator.clipboard.writeText(key).catch(() => {}); toast('Kopiert'); };
+        $('[data-rkc]', box).onclick = async ev => { const b = ev.currentTarget; await navigator.clipboard.writeText(key).catch(() => {}); copied(b); };
         $('[data-rkv]', box).select();
-      } catch (err) { toast(err.message); e.target.disabled = false; }
+      } catch (err) { toast(err.message); }
     };
   });
   const ge = $('[data-gexp]', el);
@@ -125,23 +121,18 @@ export async function render(el, rerender) {
     rerender();
   };
   const bb = $('[data-backup]', el);
-  if (bb) bb.onclick = async () => {
-    busy(bb, '…');
-    try {
-      const r = await db.sheetBackup(backupYear);
-      const x = r.result?.[0] || {};
-      toast(`${x.tab}: ${x.angelegt ? 'Tab angelegt, ' : ''}${x.tage} Tage gesichert`);
-    } catch (e) { toast(e.message); }
-    rerender();
-  };
+  if (bb) bb.onclick = press(bb, async () => {
+    const r = await db.sheetBackup(backupYear);
+    const x = r.result?.[0] || {};
+    return `${x.tab}: ${x.angelegt ? 'Tab angelegt, ' : ''}${x.tage} Tage gesichert`;
+  });
   const pon = $('[data-pon]', el), poff = $('[data-poff]', el), ptest = $('[data-ptest]', el);
-  if (pon) pon.onclick = async () => { busy(pon, '…'); try { await db.pushEnable(); toast('Benachrichtigungen an'); } catch (e) { toast(e.message); } rerender(); };
-  if (poff) poff.onclick = async () => { busy(poff, '…'); try { await db.pushDisable(); toast('Benachrichtigungen aus'); } catch (e) { toast(e.message); } rerender(); };
-  if (ptest) ptest.onclick = async () => {
-    busy(ptest, '…');
-    try { const r = (await db.pushTest()).result; toast(r.gesendet ? `Test an ${r.gesendet} Gerät${r.gesendet > 1 ? 'e' : ''} gesendet` : 'Kein Gerät erreicht'); } catch (e) { toast(e.message); }
-    ptest.disabled = false; ptest.textContent = 'Test';
-  };
+  if (pon) pon.onclick = press(pon, async () => { await db.pushEnable(); return 'Benachrichtigungen an'; });
+  if (poff) poff.onclick = press(poff, async () => { await db.pushDisable(); return 'Benachrichtigungen aus'; });
+  if (ptest) ptest.onclick = press(ptest, async () => {
+    const r = (await db.pushTest()).result;
+    return r.gesendet ? `Test an ${r.gesendet} Gerät${r.gesendet > 1 ? 'e' : ''} gesendet` : 'Kein Gerät erreicht';
+  }, null);
   const hb = $('[data-hist]', el);
   if (hb) hb.onclick = async () => {
     const info = $('[data-histinfo]', el);

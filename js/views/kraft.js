@@ -5,6 +5,7 @@ import { pulse } from '../ui/motion.js';
 import { MUSCLES, suggestSets, setsSummary, newRecords, exerciseHistory } from '../lib/strength.js';
 import { dayLabel } from '../lib/dates.js';
 import * as db from '../db.js';
+import { shake } from '../ui/buttons.js';
 
 const KEY = 'fitness.kraft';
 const REST_S = 90;
@@ -78,7 +79,7 @@ export async function render(el, rerender) {
       $('[data-done]', row).onclick = () => {
         if (s.done_at) s.done_at = null;
         else {
-          if (!s.reps) { toast('Erst Wiederholungen eintragen'); return; }
+          if (!s.reps) { toast('Erst Wiederholungen eintragen'); shake($('[data-reps]', row)); $('[data-reps]', row).focus(); return; }
           s.done_at = new Date().toISOString();
           w.rest_until = Date.now() + REST_S * 1000;
           navigator.vibrate?.(30);

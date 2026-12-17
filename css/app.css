@@ -218,6 +218,38 @@ dialog.sheet.closing::backdrop { animation: fade-out var(--t-out) var(--ease-out
   35% { transform: scale(1.08); } 100% { box-shadow: 0 0 0 10px rgba(163, 199, 173, 0); transform: scale(1); } }
 .pulse { animation: pulse 420ms var(--ease-out); }
 
+/* ---------- Button-Zustände ---------- */
+/* 1. Ladekreis → Haken: Text bleibt für die Breite stehen, wird nur unsichtbar */
+.btn.loading, .btn.ok { position: relative; color: transparent !important; pointer-events: none; }
+.btn.loading::after { content: ""; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; border-radius: 50%;
+  border: 2.5px solid var(--muted); border-top-color: var(--text); animation: spin .7s linear infinite; }
+.btn.primary.loading::after { border-color: rgba(17, 26, 20, .35); border-top-color: #111A14; }
+.btn.ok::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent-2); font-size: 1.2rem; font-weight: 700;
+  animation: check-in 220ms var(--ease-out); }
+.btn.primary.ok::after { color: #111A14; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes check-in { from { opacity: 0; transform: scale(.6); } }
+
+/* 2. Halten zum Bestätigen: füllt sich von links, loslassen läuft schneller zurück */
+.btn.hold { position: relative; overflow: hidden; isolation: isolate; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.btn.hold::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--warn); opacity: .28;
+  transform: scaleX(0); transform-origin: 0 50%; transition: transform 180ms var(--ease-out); }
+.btn.hold.holding::before { transform: scaleX(1); transition: transform var(--hold, 900ms) linear; }
+.btn.hold.holding { transform: none; }
+.holdhint { display: block; font-size: .72rem; font-weight: 500; opacity: .8; }
+
+/* 4. Wackeln bei Fehler (kurz, gedämpft) */
+@keyframes shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+.shake { animation: shake 320ms var(--ease-out); }
+input.shake { border-color: var(--warn); }
+
+/* 7. „Kopiert" */
+.btn.done { color: var(--accent-2); border-color: var(--accent-2); }
+
+/* 8. Grau, aber sagt warum */
+[aria-disabled="true"] { opacity: .45; cursor: help; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after, ::backdrop { transition: none !important; animation: none !important; }
   .btn:active, .chip:active, .tabbar a:active { transform: none; }

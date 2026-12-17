@@ -5,6 +5,7 @@ import { CATEGORIES } from '../lib/sports.js';
 import { addDays, dayLabel, localDay, parseDay, weekday, weekStart } from '../lib/dates.js';
 import { buildWeek, replacementFor, INTENSITY } from '../lib/plan.js';
 import * as db from '../db.js';
+import { holdToConfirm, withLoading } from '../ui/buttons.js';
 
 let from = null;
 const WD = ['', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
@@ -97,9 +98,7 @@ async function watchCard(box, start, reload) {
       <button class="btn ghost" data-wdel="${esc(String(w.id))}" aria-label="Workout löschen">✕</button></li>`).join('')}</ul>`
     : '<p class="muted small">Diese Woche keine Workouts auf der Uhr. Tipp auf eine geplante Einheit und dann „Als Workout auf die Uhr", oder frag den Coach.</p>'}`;
   $$('[data-wdel]', box).forEach(b => b.onclick = async () => {
-    b.disabled = true;
-    try { await db.deleteWatchWorkout(b.dataset.wdel); toast('Workout gelöscht'); } catch (e) { toast(e.message); }
-    reload();
+    try { await withLoading(b, () => db.deleteWatchWorkout(b.dataset.wdel)); toast('Workout gelöscht'); reload(); } catch (e) { toast(e.message); }
   });
 }
 
@@ -144,7 +143,10 @@ export function itemSheet(it, onDone) {
       end: () => done(() => db.endRecurring(it.recurring_event_id, addDays(it.day, -1)), 'Serie beendet'),
       del: () => done(() => db.deletePlanned(it.id), 'Gelöscht')
     };
-    $$('[data-x]', el).forEach(b => b.onclick = x[b.dataset.x]);
+    $$('[data-x]', el).forEach(b => {
+      if (b.dataset.x === 'del' || b.dataset.x === 'end') holdToConfirm(b, x[b.dataset.x]);
+      else b.onclick = x[b.dataset.x];
+    });
   });
 }
 
