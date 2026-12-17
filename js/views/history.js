@@ -1,9 +1,9 @@
 import { esc, $, $$, toast } from '../ui/dom.js';
-import { CATEGORIES, FILTERS, CATEGORY_KEYS, DAY_STATUS, STATUS_KEYS } from '../lib/sports.js';
+import { CATEGORIES, CATEGORY_KEYS, DAY_STATUS, STATUS_KEYS } from '../lib/sports.js';
 import { buildDayMap, computeStats, filterCategories } from '../lib/stats.js';
-import { weekLog, bubbleLabel } from '../lib/weeklog.js';
-import { dayLabel, localDay, fmtDuration, fmtKm, parseDay, addDays } from '../lib/dates.js';
-import { heatmapSvg, legendHtml, columnX } from '../ui/heatmap.js';
+import { dayLabel, localDay, addDays, weekStart } from '../lib/dates.js';
+import { dotGrid } from '../ui/dotgrid.js';
+import { menuHtml, bindMenu } from '../ui/menu.js';
 import { sessionLine, sessionSheet, dayEntrySheet } from '../ui/forms.js';
 import * as db from '../db.js';
 import { config } from '../config.js';
@@ -11,23 +11,10 @@ import { explainDisabled } from '../ui/buttons.js';
 import { progressCard } from '../ui/progress.js';
 import { streakSheet, restSheet } from '../ui/streaks.js';
 
-const ui = { filter: JSON.parse(localStorage.getItem('fitness.filter') || '[]'), selected: null, year: null, weeks: 6 };
+const ui = { sel: localStorage.getItem('fitness.verlauf.sel') || 'gesamt', range: localStorage.getItem('fitness.verlauf.range') || '6m', selected: null, year: null };
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
-const dm = d => { const x = parseDay(d); return `${x.getUTCDate()}.${x.getUTCMonth() + 1}.`; };
-const sumLine = (s, m) => [s ? fmtDuration(s) : null, m >= 100 ? `${fmtKm(m)} km` : null].filter(Boolean).join(' · ') || '–';
-
-/** Wochen-Log: eine Zeile je Woche, sieben Blasen nach Dauer */
-function weekRows(log, today) {
-  return log.map(w => `<div class="wk${w.start <= today && w.end >= today ? ' now' : ''}">
-    <div class="wkhead"><span>${dm(w.start)} – ${dm(w.end)}</span><span class="muted">${sumLine(w.duration_s, w.distance_m)}</span></div>
-    <div class="wkdays">${w.days.map(d => {
-      const px = Math.round(14 + 26 * d.size);
-      const ring = d.cats.length > 1 ? `;box-shadow:0 0 0 2px var(--panel),0 0 0 4px ${CATEGORIES[d.cats.find(c => c !== d.main)].color}` : '';
-      return d.main
-        ? `<button class="bub" data-wday="${d.day}" aria-label="${dayLabel(d.day, true)}: ${sumLine(d.duration_s, d.distance_m)}"><i style="--s:${px}px;background:${CATEGORIES[d.main].color}${ring}">${px >= 26 ? bubbleLabel(d) : ''}</i></button>`
-        : `<span class="bub${d.future ? ' fut' : ''}"><i></i></span>`;
-    }).join('')}</div></div>`).join('');
-}
+const OPTIONS = [{ value: 'gesamt', label: 'Sport gesamt', color: '#A3C7AD' },
+  ...['laufen', 'kraft', 'fussball', 'rad', 'schwimmen'].map(c => ({ value: c, label: CATEGORIES[c].label, color: CATEGORIES[c].color }))];
 
 /** Einheiten mit Monats-Überschriften */
 function groupedSessions(list) {
@@ -47,28 +34,34 @@ export async function render(el, rerender) {
   const [sessions, statuses, lastYear] = await Promise.all([db.sessions(`${year}-01-01`, `${year}-12-31`), db.statuses(`${year}-01-01`, `${year}-12-31`),
     db.sessions(addDays(today, -371), today)]);
   const map = buildDayMap(sessions, statuses);
-  const cats = filterCategories(ui.filter);
+  const filter = ui.sel === 'gesamt' ? [] : [ui.sel];
+  const cats = filterCategories(filter);
   const endDay = year < +today.slice(0, 4) ? `${year}-12-31` : today;
-  const st = computeStats(map, { year, today: endDay, filter: ui.filter });
-  const log = weekLog(map, { today: endDay, weeks: ui.weeks, filter: ui.filter });
+  const st = computeStats(map, { year, today: endDay, filter });
   const filtered = sessions.filter(s => cats.has(s.category));
-  const filterOn = ui.filter.length > 0;
+  const filterOn = filter.length > 0;
+  // Punkte-Raster: 6 Monate (rollierend bis heute) oder ein Kalenderjahr
+  const six = ui.range === '6m' && year === +today.slice(0, 4);
+  const color = (OPTIONS.find(o => o.value === ui.sel) || OPTIONS[0]).color;
+  // Jahr = zwei Halbjahre untereinander, gleich groß wie die 6-Monats-Ansicht
+  const parts = six
+    ? [dotGrid(buildDayMap(lastYear, []), { from: addDays(today, -182), to: addDays(weekStart(today), 6), today, cats, color, selected: ui.selected })]
+    : [[`${year}-01-01`, `${year}-06-30`], [`${year}-07-01`, `${year}-12-31`]].map(([from, to]) => dotGrid(map, { from, to, today, cats, color, selected: ui.selected }));
+  const grid = { svg: parts.map(x => x.svg).join(''), active: parts.reduce((a, x) => a + x.active, 0), days: parts.reduce((a, x) => a + x.days, 0) };
+  const pct = grid.days ? Math.round(grid.active / grid.days * 100) : 0;
 
   el.innerHTML = `
-    <div class="chips" role="group" aria-label="Sportarten filtern">
-      ${FILTERS.map(f => {
-        const color = f.key === 'cardio' ? 'linear-gradient(90deg,var(--c-laufen),var(--c-rad))' : CATEGORIES[f.key].color;
-        return `<button class="chip" data-f="${f.key}" aria-pressed="${ui.filter.includes(f.key)}"><span class="dot" style="background:${color}"></span>${f.label}</button>`;
-      }).join('')}
-    </div>
-
     <section class="card">
-      <div class="row" style="justify-content:space-between;margin-bottom:8px">
-        <h2 style="margin:0">${year}</h2>
-        <div class="row"><button class="chip" data-y="-1" aria-label="Vorjahr">‹</button><button class="chip" data-y="1" aria-label="Nächstes Jahr" ${year >= +today.slice(0, 4) ? `aria-disabled="true" data-why="${year + 1} hat noch nicht angefangen."` : ''}>›</button></div>
+      <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:nowrap">
+        <h2 style="margin:0">${six ? 'Letzte 6 Monate' : year}</h2>
+        ${menuHtml('sel', OPTIONS, ui.sel)}
       </div>
-      <div class="heat-wrap" id="heatWrap">${heatmapSvg(map, { year, today, cats, selected: ui.selected })}</div>
-      ${legendHtml()}
+      <div class="pstats" style="margin:8px 0 2px"><div><b>${grid.active}</b><span>aktive Tage</span></div><div><b>${grid.days - grid.active}</b><span>ohne</span></div><div><b>${pct} %</b><span>der Tage</span></div></div>
+      <div class="dotwrap">${grid.svg}</div>
+      <div class="row" style="justify-content:space-between;align-items:center;margin-top:6px">
+        <div class="seg compact" role="group" aria-label="Zeitraum"><button data-range="6m" aria-pressed="${six}">6 M</button><button data-range="jahr" aria-pressed="${!six}">Jahr</button></div>
+        ${six ? '' : `<div class="row" style="flex-wrap:nowrap"><button class="chip" data-y="-1" aria-label="Vorjahr">‹</button><button class="chip" data-y="1" aria-label="Nächstes Jahr" ${year >= +today.slice(0, 4) ? `aria-disabled="true" data-why="${year + 1} hat noch nicht angefangen."` : ''}>›</button></div>`}
+      </div>
       <div id="dayDetail"></div>
     </section>
 
@@ -90,35 +83,17 @@ export async function render(el, rerender) {
     </section>
 
     <section class="card">
-      <h2>Wochen</h2>
-      <div class="wkdays wklabels" aria-hidden="true">${['M', 'D', 'M', 'D', 'F', 'S', 'S'].map(x => `<span>${x}</span>`).join('')}</div>
-      <div class="wklog">${weekRows(log, today)}</div>
-      ${log.at(-1).start > `${year}-01-01` ? '<button class="btn ghost block" data-more style="margin-top:10px">Ältere Wochen</button>' : ''}
-    </section>
-
-    <section class="card">
       <h2>Einheiten</h2>
       <ul class="list">${groupedSessions(filtered.slice(0, 60)) || '<li class="muted">Keine Einheiten für diese Auswahl.</li>'}</ul>
     </section>`;
 
-  // Heatmap auf die aktuelle Woche scrollen
-  const wrap = $('#heatWrap', el);
-  wrap.scrollLeft = Math.max(0, columnX(year, ui.selected || endDay) - wrap.clientWidth + 60);
-
-  $$('[data-f]', el).forEach(b => b.onclick = () => {
-    const k = b.dataset.f;
-    ui.filter = ui.filter.includes(k) ? ui.filter.filter(x => x !== k) : [...ui.filter, k];
-    localStorage.setItem('fitness.filter', JSON.stringify(ui.filter));
+  bindMenu(el, 'sel', v => { ui.sel = v; localStorage.setItem('fitness.verlauf.sel', v); rerender(); });
+  $$('[data-range]', el).forEach(b => b.onclick = () => {
+    ui.range = b.dataset.range; localStorage.setItem('fitness.verlauf.range', ui.range);
+    if (ui.range === '6m') ui.year = +today.slice(0, 4);
     rerender();
   });
-  $$('[data-wday]', el).forEach(b => b.onclick = () => {
-    ui.selected = b.dataset.wday;
-    rerender();
-    requestAnimationFrame(() => document.getElementById('dayDetail')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
-  });
-  const more = $('[data-more]', el);
-  if (more) more.onclick = () => { ui.weeks += 8; rerender(); };
-  $$('[data-y]', el).forEach(b => b.onclick = () => { if (b.getAttribute('aria-disabled') === 'true') return; ui.year += +b.dataset.y; ui.selected = null; ui.weeks = 6; rerender(); });
+  $$('[data-y]', el).forEach(b => b.onclick = () => { if (b.getAttribute('aria-disabled') === 'true') return; ui.year += +b.dataset.y; ui.selected = null; ui.range = 'jahr'; rerender(); });
   explainDisabled(el, toast);
   progressCard($('#progLaufen', el), lastYear, { id: 'laufen', title: 'Laufen', today, cat: 'laufen' });
   progressCard($('#progKraft', el), lastYear, { id: 'kraft', title: 'Kraft', today, cat: 'kraft' });
@@ -145,15 +120,12 @@ export async function render(el, rerender) {
     const stb = $('[data-st]', el);
     if (stb) stb.onclick = () => dayEntrySheet(day, d, rerender);
   };
-  $('.heat', el).addEventListener('click', e => {
+  $$('svg.dots', el).forEach(svg => svg.addEventListener('click', e => {
     const day = e.target.dataset?.day; if (!day) return;
     ui.selected = day;
-    $$('.heat .sel', el).forEach(n => n.remove());
-    const first = $(`.heat rect[data-day="${day}"]`, el);
-    const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-    Object.entries({ class: 'sel', x: first.getAttribute('x') - 1.5, y: first.getAttribute('y') - 1.5, width: 16, height: 16, rx: 3.5 }).forEach(([k, v]) => r.setAttribute(k, v));
-    $('.heat', el).appendChild(r);
+    $$('svg.dots .sel', el).forEach(n => n.classList.remove('sel'));
+    e.target.classList.add('sel');
     showDay(day);
-  });
+  }));
   if (ui.selected) showDay(ui.selected);
 }

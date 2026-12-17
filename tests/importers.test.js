@@ -55,4 +55,8 @@ test('Recovery: Tag = Aufwachtag (lokal)', () => {
 
 test('Zyklus-Strain', () => {
   assert.deepEqual(whoopCycleToStrain({ start: '2027-01-12T06:00:00Z', score: { strain: 14.37 } }), { day: '2027-01-12', day_strain: 14.4 });
+  // Einschlafen vor Mitternacht: Zyklus gehört zum Folgetag (Tag des Aufwachens)
+  assert.equal(whoopCycleToStrain({ start: '2026-12-08T22:30:00Z', score: { strain: 12 } }).day, '2026-12-09');
+  assert.equal(whoopCycleToStrain({ start: '2026-12-09T00:30:00Z', score: { strain: 12 } }).day, '2026-12-09');
+  assert.equal(whoopCycleToStrain({ id: 7, start: '2026-12-08T22:30:00Z', score: { strain: 12 } }, new Map([['7', '2026-12-10']])).day, '2026-12-10');
 });

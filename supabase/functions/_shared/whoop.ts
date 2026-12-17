@@ -104,8 +104,13 @@ export async function syncWhoop(db: SupabaseClient, userId: string, sinceMs: num
     const day = localDay((s as { end: string }).end);
     daily.set(day, { day, ...(daily.get(day) || {}), ...whoopSleepFields(s) });
   }
+  const dayByCycle = new Map<string, string>();
+  for (const r of recoveries) {
+    const row = whoopRecoveryToRow(r, sleepById.get(String(r.sleep_id)) || null);
+    if ((r as { cycle_id?: unknown }).cycle_id != null) dayByCycle.set(String((r as { cycle_id: unknown }).cycle_id), row.day);
+  }
   for (const c of cycles) {
-    const { day, day_strain } = whoopCycleToStrain(c);
+    const { day, day_strain } = whoopCycleToStrain(c, dayByCycle);
     if (day_strain != null) daily.set(day, { day, ...(daily.get(day) || {}), day_strain });
   }
   const recRows = [...daily.values()].map(r => ({ ...r, user_id: userId }));

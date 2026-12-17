@@ -86,7 +86,12 @@ export function whoopSleepFields(sleep) {
   };
 }
 
-/** WHOOP-Zyklus → { day, day_strain } */
-export function whoopCycleToStrain(c) {
-  return { day: localDay(c.start), day_strain: c.score?.strain != null ? Math.round(c.score.strain * 10) / 10 : null };
+/**
+ * WHOOP-Zyklus → { day, day_strain }. Ein Zyklus beginnt mit dem Einschlafen (oft vor Mitternacht) und gehört
+ * zu dem Tag, an dem man aufwacht, also zum Tag der Recovery. Ohne bekannte Recovery: Start + 12 h.
+ * @param {Map<string,string>} [dayByCycle] cycle_id → Tag der Recovery
+ */
+export function whoopCycleToStrain(c, dayByCycle) {
+  const day = dayByCycle?.get(String(c.id)) || localDay(new Date(Date.parse(c.start) + 12 * 3600000));
+  return { day, day_strain: c.score?.strain != null ? Math.round(c.score.strain * 10) / 10 : null };
 }
