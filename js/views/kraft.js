@@ -122,18 +122,26 @@ export async function render(el, rerender) {
     tick();
   }
 
+  /** Pause zwischen zwei erledigten Sätzen (wie lange zwischen den Haken lag) */
+  function restGap(sets, k) {
+    const a = sets[k - 1]?.done_at, b = sets[k]?.done_at;
+    if (!a || !b) return '';
+    const s = (Date.parse(b) - Date.parse(a)) / 1000;
+    return s > 0 && s < 3600 ? `<div class="restgap"><span>Pause ${fmtClock(s)}</span></div>` : '';
+  }
+
   function itemCard(it, i) {
     const ex = exById.get(it.exercise_id) || { name: 'Unbekannte Übung' };
     const last = lastFor(it.exercise_id);
     return `<section class="card">
       <div class="row" style="justify-content:space-between">
-        <h3 style="margin:0">${esc(ex.name)}</h3>
+        <h3 style="margin:0">${esc(ex.name)} <span class="exprog${it.sets.length && it.sets.every(x => x.done_at) ? ' full' : ''}">${it.sets.filter(x => x.done_at).length}/${it.sets.length}</span></h3>
         <span class="row">${i ? `<button class="chip" data-up="${i}" aria-label="Nach oben">↑</button>` : ''}<button class="chip" data-rmex="${i}" aria-label="Übung entfernen">✕</button></span>
       </div>
       <p class="small muted" style="margin:2px 0 8px">${last ? `Letztes Mal ${dayLabel(last.day)}: ${esc(setsSummary(last.sets))}` : 'Zum ersten Mal'}${ex.muscle_groups?.length ? ' · ' + esc(ex.muscle_groups.join(', ')) : ''}</p>
       <div class="sets">
         <div class="sethead"><span>#</span><span>${ex.is_bodyweight ? '+kg' : 'kg'}</span><span>Wdh.</span><span></span></div>
-        ${it.sets.map((s, k) => `<div class="setrow${s.done_at ? ' done' : ''}" data-set="${i}:${k}">
+        ${it.sets.map((s, k) => `${restGap(it.sets, k)}<div class="setrow${s.done_at ? ' done' : ''}" data-set="${i}:${k}">
           <span class="muted">${k + 1}</span>
           <input data-kg inputmode="decimal" placeholder="${ex.is_bodyweight ? '–' : 'kg'}" value="${num(s.weight_kg)}" aria-label="Gewicht Satz ${k + 1}">
           <input data-reps inputmode="numeric" placeholder="Wdh." value="${num(s.reps)}" aria-label="Wiederholungen Satz ${k + 1}">

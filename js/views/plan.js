@@ -48,7 +48,7 @@ export async function render(el, rerender) {
     <section class="card">
       <div class="row" style="justify-content:space-between">
         <button class="btn ghost" data-a="prev" aria-label="Vorige Woche">‹</button>
-        <div style="text-align:center"><b>${short(from)} – ${short(addDays(from, 6))}</b><div class="muted small">${open.length ? `${done} von ${open.length} erledigt` : 'Noch nichts geplant'}</div></div>
+        <div style="text-align:center"><b>${short(from)} – ${short(addDays(from, 6))}</b><div class="muted small">${open.length ? `${done} von ${open.length} erledigt` : 'Noch nichts geplant'}</div>${open.length ? `<div class="wkprog" role="progressbar" aria-valuemin="0" aria-valuemax="${open.length}" aria-valuenow="${done}"><i style="--p:${Math.round(done / open.length * 100)}%"></i></div>` : ''}</div>
         <button class="btn ghost" data-a="next" aria-label="Nächste Woche">›</button>
       </div>
       <div class="row" style="margin-top:12px">

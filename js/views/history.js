@@ -1,6 +1,7 @@
 import { esc, $, $$, toast } from '../ui/dom.js';
 import { CATEGORIES, FILTERS, CATEGORY_KEYS, DAY_STATUS, STATUS_KEYS } from '../lib/sports.js';
-import { buildDayMap, computeStats, filterCategories, weeklyVolume } from '../lib/stats.js';
+import { buildDayMap, computeStats, filterCategories } from '../lib/stats.js';
+import { weekLog, bubbleLabel } from '../lib/weeklog.js';
 import { dayLabel, localDay, fmtDuration, fmtKm, parseDay } from '../lib/dates.js';
 import { heatmapSvg, legendHtml, columnX } from '../ui/heatmap.js';
 import { sessionLine, sessionSheet, dayEntrySheet } from '../ui/forms.js';
@@ -8,7 +9,34 @@ import * as db from '../db.js';
 import { config } from '../config.js';
 import { explainDisabled } from '../ui/buttons.js';
 
-const ui = { filter: JSON.parse(localStorage.getItem('fitness.filter') || '[]'), selected: null, year: null };
+const ui = { filter: JSON.parse(localStorage.getItem('fitness.filter') || '[]'), selected: null, year: null, weeks: 6 };
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+const dm = d => { const x = parseDay(d); return `${x.getUTCDate()}.${x.getUTCMonth() + 1}.`; };
+const sumLine = (s, m) => [s ? fmtDuration(s) : null, m >= 100 ? `${fmtKm(m)} km` : null].filter(Boolean).join(' · ') || '–';
+
+/** Wochen-Log: eine Zeile je Woche, sieben Blasen nach Dauer */
+function weekRows(log, today) {
+  return log.map(w => `<div class="wk${w.start <= today && w.end >= today ? ' now' : ''}">
+    <div class="wkhead"><span>${dm(w.start)} – ${dm(w.end)}</span><span class="muted">${sumLine(w.duration_s, w.distance_m)}</span></div>
+    <div class="wkdays">${w.days.map(d => {
+      const px = Math.round(14 + 26 * d.size);
+      const ring = d.cats.length > 1 ? `;box-shadow:0 0 0 2px var(--panel),0 0 0 4px ${CATEGORIES[d.cats.find(c => c !== d.main)].color}` : '';
+      return d.main
+        ? `<button class="bub" data-wday="${d.day}" aria-label="${dayLabel(d.day, true)}: ${sumLine(d.duration_s, d.distance_m)}"><i style="--s:${px}px;background:${CATEGORIES[d.main].color}${ring}">${px >= 26 ? bubbleLabel(d) : ''}</i></button>`
+        : `<span class="bub${d.future ? ' fut' : ''}"><i></i></span>`;
+    }).join('')}</div></div>`).join('');
+}
+
+/** Einheiten mit Monats-Überschriften */
+function groupedSessions(list) {
+  let cur = '';
+  return list.map(s => {
+    const m = s.day.slice(0, 7);
+    const head = m !== cur ? `<li class="mhead">${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}</li>` : '';
+    cur = m;
+    return head + sessionLine(s);
+  }).join('');
+}
 
 export async function render(el, rerender) {
   const today = localDay(new Date());
@@ -19,8 +47,7 @@ export async function render(el, rerender) {
   const cats = filterCategories(ui.filter);
   const endDay = year < +today.slice(0, 4) ? `${year}-12-31` : today;
   const st = computeStats(map, { year, today: endDay, filter: ui.filter });
-  const weeks = weeklyVolume(map, { today: endDay, weeks: 10, filter: ui.filter });
-  const maxW = Math.max(1, ...weeks.map(w => w.duration_s));
+  const log = weekLog(map, { today: endDay, weeks: ui.weeks, filter: ui.filter });
   const filtered = sessions.filter(s => cats.has(s.category));
   const filterOn = ui.filter.length > 0;
 
@@ -56,14 +83,15 @@ export async function render(el, rerender) {
     </section>
 
     <section class="card">
-      <h2>Wochenumfang</h2>
-      <div class="bars">${weeks.map(w => `<div class="b" title="${fmtDuration(w.duration_s)}, ${fmtKm(w.distance_m)} km"><i style="height:${Math.round(w.duration_s / maxW * 88)}%"></i><span>${parseDay(w.week).getUTCDate()}.${parseDay(w.week).getUTCMonth() + 1}.</span></div>`).join('')}</div>
-      <p class="small muted" style="margin:8px 0 0">Diese Woche: ${fmtDuration(weeks.at(-1).duration_s)}, ${fmtKm(weeks.at(-1).distance_m)} km, ${weeks.at(-1).activeDays} aktive Tage</p>
+      <h2>Wochen</h2>
+      <div class="wkdays wklabels" aria-hidden="true">${['M', 'D', 'M', 'D', 'F', 'S', 'S'].map(x => `<span>${x}</span>`).join('')}</div>
+      <div class="wklog">${weekRows(log, today)}</div>
+      ${log.at(-1).start > `${year}-01-01` ? '<button class="btn ghost block" data-more style="margin-top:10px">Ältere Wochen</button>' : ''}
     </section>
 
     <section class="card">
       <h2>Einheiten</h2>
-      <ul class="list">${filtered.slice(0, 40).map(sessionLine).join('') || '<li class="muted">Keine Einheiten für diese Auswahl.</li>'}</ul>
+      <ul class="list">${groupedSessions(filtered.slice(0, 60)) || '<li class="muted">Keine Einheiten für diese Auswahl.</li>'}</ul>
     </section>`;
 
   // Heatmap auf die aktuelle Woche scrollen
@@ -76,7 +104,14 @@ export async function render(el, rerender) {
     localStorage.setItem('fitness.filter', JSON.stringify(ui.filter));
     rerender();
   });
-  $$('[data-y]', el).forEach(b => b.onclick = () => { if (b.getAttribute('aria-disabled') === 'true') return; ui.year += +b.dataset.y; ui.selected = null; rerender(); });
+  $$('[data-wday]', el).forEach(b => b.onclick = () => {
+    ui.selected = b.dataset.wday;
+    rerender();
+    requestAnimationFrame(() => document.getElementById('dayDetail')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  });
+  const more = $('[data-more]', el);
+  if (more) more.onclick = () => { ui.weeks += 8; rerender(); };
+  $$('[data-y]', el).forEach(b => b.onclick = () => { if (b.getAttribute('aria-disabled') === 'true') return; ui.year += +b.dataset.y; ui.selected = null; ui.weeks = 6; rerender(); });
   explainDisabled(el, toast);
   const bySession = id => sessions.find(s => String(s.id) === id);
   const bindSessions = root => $$('[data-session]', root).forEach(b => b.onclick = () => { const x = bySession(b.dataset.session); sessionSheet(x, rerender, sessions.filter(o => o.day === x.day)); });
