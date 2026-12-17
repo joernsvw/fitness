@@ -1,0 +1,125 @@
+// Einstellungen: Verbindungen, Backup, Benachrichtigungen, Konto.
+import { esc, $, $$, toast, openSheet } from '../ui/dom.js';
+import * as db from '../db.js';
+import { keyExpiry } from '../lib/garmin.js';
+import { loading, withLoading, copied } from '../ui/buttons.js';
+
+export async function render(el, rerender) {
+  const [conns, logs, backup, push, gs] = await Promise.all([db.connections().catch(() => []), db.syncLog().catch(() => []), db.lastBackup().catch(() => null), db.pushState().catch(() => 'unsupported'), db.garminStatus().catch(() => null)]);
+  const conn = p => conns.find(c => c.provider === p);
+  const fmtTs = t => new Date(t).toLocaleString('de-DE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const connRow = (p, label, stage) => {
+    const c = conn(p);
+    const btn = stage ? '' : c ? `<button class="btn ghost" data-dis="${p}">Trennen</button>` : `<button class="btn primary" data-con="${p}">Verbinden</button>`;
+    return `<li><span class="main"><div class="t">${label} <span style="color:${c ? 'var(--accent-2)' : 'var(--muted)'}">${c ? '●' : '○'}</span></div>
+      <div class="m">${c ? `verbunden${c.last_sync_at ? ', zuletzt ' + fmtTs(c.last_sync_at) : ''}` : stage ? `kommt in Etappe ${stage}` : 'nicht verbunden'}</div></span>${btn}</li>`;
+  };
+  const LOGNAME = { 'strava-sync': 'Strava-Abgleich', 'whoop-sync': 'WHOOP-Abgleich', 'strava-webhook': 'Strava neu', 'whoop-webhook': 'WHOOP neu', 'strava-connect': 'Strava verbunden', 'strava-upload': 'Rolle → Strava', 'strava-bestzeiten': 'Bestzeiten', 'whoop-connect': 'WHOOP verbunden', 'garmin-sync': 'Garmin-Abgleich', 'garmin-connect': 'Garmin-Schlüssel', 'sheet-backup': 'Sheet-Backup', push: 'Benachrichtigung' };
+  const backupYear = Math.max(new Date().getFullYear(), 2027);
+  const backupRow = `<li><span class="main"><div class="t">Google-Sheet-Backup <span style="color:${backup?.status === 'ok' ? 'var(--accent-2)' : 'var(--muted)'}">${backup?.status === 'ok' ? '●' : '○'}</span></div>
+      <div class="m">${!backup ? `Tab „Sport ${backupYear}", jede Nacht` : backup.status === 'ok' ? `${esc(backup.detail?.tab || '')}, ${backup.detail?.tage ?? 0} Tage, zuletzt ${fmtTs(backup.created_at)}` : `<span class="error">${esc(backup.detail?.message || 'Fehler')}</span>`}</div></span>
+      ${db.state.mode === 'demo' ? '' : '<button class="btn ghost" data-backup>Jetzt</button>'}</li>`;
+  const gExp = keyExpiry(gs?.garmin?.gueltig_bis);
+  const gConn = conn('garmin');
+  const garminRow = gs ? `<li><span class="main"><div class="t">Garmin <span style="color:${gs.garmin.eingerichtet && gExp?.level !== 'abgelaufen' ? 'var(--accent-2)' : 'var(--muted)'}">${gs.garmin.eingerichtet ? '●' : '○'}</span></div>
+      <div class="m">${!gs.garmin.eingerichtet ? 'GitHub-Secret GARMIN_API_KEY fehlt noch'
+        : `${gConn?.last_sync_at ? 'zuletzt ' + fmtTs(gConn.last_sync_at) + ' · ' : ''}<span class="${gExp && gExp.level !== 'ok' ? 'error' : ''}">Schlüssel ${gExp?.level === 'abgelaufen' ? 'abgelaufen am' : 'gültig bis'} ${gExp ? new Date(gExp.day + 'T12:00:00Z').toLocaleDateString('de-DE') : '?'}${gExp?.level === 'bald' ? ` (noch ${gExp.days} Tage)` : ''}</span>`}</div>
+      ${gs.garmin.eingerichtet ? `<div class="m">${gs.garmin.token_bis && Date.parse(gs.garmin.token_bis) > Date.now() ? `Token vom Apps Script bis ${fmtTs(gs.garmin.token_bis)}` : `<span class="error">Kein Token vom Apps Script</span>${gs.garmin.relay ? '' : ' · Relay noch nicht eingerichtet'}`} · <button class="link" data-relay style="background:none;border:0;padding:0;color:var(--accent-2)">Relay-Schlüssel</button></div>` : ''}
+      ${gExp && gExp.level !== 'ok' ? '<div class="m small">Neuen Schlüssel in Garmin Connect erstellen (Einstellungen → Personal API) und als GitHub-Secret GARMIN_API_KEY sowie im Apps Script ersetzen.</div>' : ''}</span>
+      ${gs.garmin.eingerichtet ? `<label class="btn ghost" style="position:relative">Ablauf<input type="date" data-gexp value="${gExp?.day || ''}" style="position:absolute;inset:0;opacity:0"></label>` : ''}</li>
+    <li><span class="main"><div class="t">Intervals.icu <span style="color:${gs.intervals.eingerichtet ? 'var(--accent-2)' : 'var(--muted)'}">${gs.intervals.eingerichtet ? '●' : '○'}</span></div>
+      <div class="m">${gs.intervals.eingerichtet ? 'Workouts gehen über Intervals auf die Garmin-Uhr' : 'Für Workouts auf der Uhr: Secrets INTERVALS_API_KEY und INTERVALS_ATHLETE_ID'}</div></span></li>` : '';
+  const PUSH_INFO = {
+    on: 'An auf diesem Gerät · 21 Uhr, wenn noch nichts eingetragen ist',
+    off: 'Abends um 21 Uhr erinnern, wenn noch kein Training eingetragen ist',
+    install: 'Auf dem iPhone: erst über Teilen → „Zum Home-Bildschirm“ installieren, dann hier einschalten',
+    denied: 'Im System für diese App blockiert. In den Einstellungen erlauben, dann neu laden',
+    unsupported: db.state.mode === 'demo' ? 'Im Demo-Modus nicht verfügbar' : 'Dieser Browser kann keine Push-Nachrichten'
+  };
+  const pushRow = `<li><span class="main"><div class="t">Benachrichtigungen <span style="color:${push === 'on' ? 'var(--accent-2)' : 'var(--muted)'}">${push === 'on' ? '●' : '○'}</span></div>
+      <div class="m">${PUSH_INFO[push]}</div></span>
+      ${push === 'on' ? '<button class="btn ghost" data-ptest>Test</button><button class="btn ghost" data-poff>Aus</button>' : push === 'off' ? '<button class="btn primary" data-pon>Einschalten</button>' : ''}</li>`;
+  el.innerHTML = `
+    <section class="card">
+      <h2>Verbindungen</h2>
+      <ul class="list">${connRow('strava', 'Strava')}${connRow('whoop', 'WHOOP')}${garminRow}${backupRow}</ul>
+      ${conns.length || gs?.garmin?.eingerichtet ? `<div class="row" style="margin-top:10px;gap:8px"><button class="btn" data-sync style="flex:1">Jetzt synchronisieren</button><button class="btn ghost" data-hist style="flex:1">Verlauf importieren</button></div>
+        <p class="small muted" data-histinfo style="margin:6px 0 0">Verlauf: holt alles ab 1.1.${new Date().getFullYear() - 1} Monat für Monat. Kann ein paar Minuten dauern, App dabei offen lassen.</p>` : ''}
+      ${logs.length ? `<details style="margin-top:10px"><summary class="muted small">Protokoll</summary><ul class="list small">${logs.map(l => `<li><span class="main"><div>${esc(LOGNAME[l.kind] || l.kind)}${l.status === 'error' ? ' <span class="error">Fehler</span>' : ''}</div>
+        <div class="m">${fmtTs(l.created_at)}${l.detail ? ' · ' + esc(l.status === 'error' ? l.detail.message || '' : Object.entries(l.detail).map(([k, v]) => `${k} ${v}`).join(', ')) : ''}</div></span></li>`).join('')}</ul></details>` : ''}
+    </section>
+
+    <section class="card">
+      <h2>Benachrichtigungen</h2>
+      <ul class="list">${pushRow}</ul>
+    </section>
+
+    <section class="card">
+      <h2>Konto</h2>
+      <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
+      <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
+    </section>
+    <p class="muted small" style="text-align:center">Fitness · Version 0.20</p>`;
+  const busy = (b, txt) => { b.disabled = true; b.textContent = txt; };
+  // Ladekreis → Haken; bei Fehler wackelt der Button
+  const press = (b, fn, after = rerender) => async () => {
+    try { const msg = await withLoading(b, fn); if (msg) toast(msg); after?.(); } catch (e) { toast(e.message); }
+  };
+  $$('[data-con]', el).forEach(b => b.onclick = async () => {
+    const l = loading(b);
+    try { await db.connect(b.dataset.con); } catch (e) { toast(e.message); l.fail(); }
+  });
+  $$('[data-dis]', el).forEach(b => b.onclick = press(b, async () => { await db.disconnect(b.dataset.dis); return 'Getrennt'; }));
+  const sb = $('[data-sync]', el);
+  if (sb) sb.onclick = press(sb, async () => {
+    const r = await db.syncNow({ days: 7 });
+    return Object.entries(r.result || {}).map(([k, v]) => `${db.PROVIDER[k] || k}: ${typeof v === 'number' ? v + (k === 'bestzeiten' ? '' : ' Einheiten') : v}`).join(' · ') || 'Fertig';
+  });
+  const rl = $('[data-relay]', el);
+  if (rl) rl.onclick = () => openSheet('Garmin-Token-Relay', (box, close) => {
+    box.innerHTML = `<p class="small" style="margin-top:0">Garmin gibt Cloud-Servern keinen Token. Ein Google Apps Script holt ihn alle 12 Stunden und gibt ihn an die App.
+      Der Code steht in <a href="https://github.com/joernsvw/fitness/blob/main/tools/garmin-token-relay.gs" target="_blank" rel="noopener">tools/garmin-token-relay.gs</a>.</p>
+      <p class="small">${gs.garmin.relay ? 'Ein neuer Schlüssel macht den bisherigen ungültig.' : 'Erzeuge den Schlüssel und trag ihn im Apps Script als RELAY_KEY ein.'}</p>
+      <button class="btn primary block" data-rk>${gs.garmin.relay ? 'Neuen Relay-Schlüssel erzeugen' : 'Relay-Schlüssel erzeugen'}</button>
+      <div data-rkout></div>`;
+    $('[data-rk]', box).onclick = async e => {
+      try {
+        const { key } = await withLoading(e.currentTarget, () => db.garminRelayKey());
+        $('[data-rkout]', box).innerHTML = `<p class="small">Nur jetzt sichtbar. Kopieren und im Apps Script unter Script-Properties als <b>RELAY_KEY</b> eintragen:</p>
+          <input readonly value="${esc(key)}" style="width:100%;font-family:monospace" data-rkv><button class="btn ghost block" data-rkc style="margin-top:8px">Kopieren</button>`;
+        $('[data-rkc]', box).onclick = async ev => { const b = ev.currentTarget; await navigator.clipboard.writeText(key).catch(() => {}); copied(b); };
+        $('[data-rkv]', box).select();
+      } catch (err) { toast(err.message); }
+    };
+  });
+  const ge = $('[data-gexp]', el);
+  if (ge) ge.onchange = async () => {
+    if (!ge.value) return;
+    try { await db.setGarminExpiry(ge.value); toast('Ablaufdatum gespeichert'); } catch (e) { toast(e.message); }
+    rerender();
+  };
+  const bb = $('[data-backup]', el);
+  if (bb) bb.onclick = press(bb, async () => {
+    const r = await db.sheetBackup(backupYear);
+    const x = r.result?.[0] || {};
+    return `${x.tab}: ${x.angelegt ? 'Tab angelegt, ' : ''}${x.tage} Tage gesichert`;
+  });
+  const pon = $('[data-pon]', el), poff = $('[data-poff]', el), ptest = $('[data-ptest]', el);
+  if (pon) pon.onclick = press(pon, async () => { await db.pushEnable(); return 'Benachrichtigungen an'; });
+  if (poff) poff.onclick = press(poff, async () => { await db.pushDisable(); return 'Benachrichtigungen aus'; });
+  if (ptest) ptest.onclick = press(ptest, async () => {
+    const r = (await db.pushTest()).result;
+    return r.gesendet ? `Test an ${r.gesendet} Gerät${r.gesendet > 1 ? 'e' : ''} gesendet` : 'Kein Gerät erreicht';
+  }, null);
+  const hb = $('[data-hist]', el);
+  if (hb) hb.onclick = async () => {
+    const info = $('[data-histinfo]', el);
+    busy(hb, 'Importiere …'); sb.disabled = true;
+    try {
+      const t = await db.importHistory((i, n, label) => { info.textContent = i < n ? `Monat ${i + 1} von ${n} (${label}) …` : 'Fertig.'; });
+      toast(`Import fertig: ${[t.strava && `Strava ${t.strava}`, t.whoop && `WHOOP ${t.whoop}`, t.garmin && `Garmin ${t.garmin}`].filter(Boolean).join(' · ') || 'keine neuen Einheiten'}${t.garminFehler ? ` · Garmin ab ${t.garminFehler.slice(0, 7)}` : ''}`);
+      rerender();
+    } catch (e) { info.innerHTML = `<span class="error">${esc(e.message)}</span> Einfach noch mal starten, schon importierte Monate werden nur aktualisiert.`; hb.disabled = false; hb.textContent = 'Verlauf importieren'; sb.disabled = false; }
+  };
+  $('[data-out]', el).onclick = () => db.isConfigured() || db.state.mode !== 'demo' ? db.signOut() : null;
+}

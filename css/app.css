@@ -270,6 +270,13 @@ input.shake { border-color: var(--warn); }
 .prompt h2 { margin-bottom: 6px; }
 .prompt .trend { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; }
 .prompt .trend button { border: 1px solid var(--line); background: transparent; border-radius: 10px; padding: 10px 4px; }
+.inj-up { background: var(--panel-2); border-radius: 14px; padding: 12px; margin-bottom: 12px; }
+.inj-up h3 { margin: 0 0 8px; font-size: .95rem; }
+.inj-up .trend { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.inj-up .trend button { border: 1px solid var(--line); background: transparent; border-radius: 10px; padding: 10px 4px; color: inherit; font: inherit; }
+.inj-up .trend button[aria-pressed="true"] { background: var(--accent-2); color: #1b1f1d; border-color: transparent; font-weight: 600; }
+.inj-log { margin-bottom: 12px; }
+.inj-log summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 
 /* ---------- Kraft-Logger ---------- */
 .restbar { position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 8px;
@@ -401,7 +408,7 @@ button.kpi:active { transform: scale(.97); }
 .seg.compact button[aria-pressed="true"] { background: var(--panel-2); color: var(--text); border-color: var(--accent); }
 
 /* Körper-Kacheln (Ruhepuls, HRV) */
-.btiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.btiles { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 8px; margin-top: 10px; }
 .btile { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 6px; text-align: left; background: var(--panel-2);
   border: 0; border-radius: 12px; padding: 10px 12px 8px; color: inherit; font: inherit; cursor: pointer; transition: transform var(--t-press) var(--ease-out); }
 .btile:active { transform: scale(.97); }
@@ -452,3 +459,11 @@ svg.dots .dot.fut { fill: none; stroke: var(--line); stroke-width: .8; }
 svg.dots .dot.today { stroke: var(--text); stroke-width: 1.2; }
 svg.dots .dot.sel { stroke: var(--accent-2); stroke-width: 2; }
 svg.dots + svg.dots { margin-top: 10px; }
+
+/* Platzhalter beim Tab-Wechsel */
+.skel { padding: 16px; border-radius: 16px; background: var(--panel); margin: 0 0 14px; display: grid; gap: 10px; }
+.skel i { display: block; height: 14px; border-radius: 7px; background: linear-gradient(90deg, rgba(255,255,255,.05) 25%, rgba(255,255,255,.12) 50%, rgba(255,255,255,.05) 75%); background-size: 200% 100%; animation: shimmer 1.1s linear infinite; }
+.skel i:first-child { height: 22px; width: 45%; }
+.skel i.short { width: 60%; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel i { animation: none; } }

@@ -96,7 +96,7 @@ async function daySummaries(db: SupabaseClient, u: string, from: string, to: str
 }
 
 async function injuries(db: SupabaseClient, u: string) {
-  const { data } = await db.from('injuries').select('body_part, side, severity, start_day, end_day, note, injury_updates(day, trend, severity)').eq('user_id', u).order('start_day', { ascending: false }).limit(20);
+  const { data } = await db.from('injuries').select('body_part, side, severity, start_day, end_day, note, injury_updates(day, trend, severity, note)').eq('user_id', u).order('start_day', { ascending: false }).limit(20);
   return data || [];
 }
 

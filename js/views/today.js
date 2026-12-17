@@ -3,7 +3,7 @@ import { CATEGORIES, CATEGORY_KEYS, DAY_STATUS, STATUS_KEYS } from '../lib/sport
 import { buildDayMap, computeStats } from '../lib/stats.js';
 import { addDays, dayLabel, localDay, weekStart } from '../lib/dates.js';
 import { weekStrip, weekActive } from '../lib/today.js';
-import { bodyTiles, bodySheet } from '../ui/body.js';
+import { bodyTiles, bodySheet, vo2Daily } from '../ui/body.js';
 import { progressCard } from '../ui/progress.js';
 import { streakSheet, restSheet } from '../ui/streaks.js';
 import { loadWeek, itemLine, itemSheet } from './plan.js';
@@ -14,9 +14,9 @@ import { config } from '../config.js';
 export async function render(el, rerender) {
   const today = localDay(new Date());
   const year = config.year;
-  const [sessions, statuses, injuries, recRows] = await Promise.all([
+  const [sessions, statuses, injuries, recRows, garminRows] = await Promise.all([
     db.sessions(`${year - 1}-01-01`, `${year}-12-31`), db.statuses(`${year - 1}-01-01`, `${year}-12-31`), db.injuries(),
-    db.recovery(addDays(today, -27), today).catch(() => [])
+    db.recovery(addDays(today, -27), today).catch(() => []), db.garminDaily(400).catch(() => [])
   ]);
   const active = injuries.filter(i => !i.end_day);
   const week = await loadWeek(weekStart(today)).catch(() => []);
@@ -69,7 +69,7 @@ export async function render(el, rerender) {
       ${stripHtml}
     </section>
 
-    ${bodyTiles(recRows)}
+    ${bodyTiles(recRows, garminRows, today)}
 
     <section class="card" id="weekProg"></section>
 
@@ -85,7 +85,6 @@ export async function render(el, rerender) {
 
     <section class="card">
       <div class="actions">
-        <button class="btn" data-a="kraft"><span class="ic" style="background:${CATEGORIES.kraft.color}"></span>Krafttraining starten</button>
         <button class="btn" data-a="rolle"><span class="ic" style="background:${CATEGORIES.rad.color}"></span>Rolle starten</button>
         <button class="btn" data-a="day"><span class="ic" style="background:${d?.status ? DAY_STATUS[d.status].color || 'var(--muted)' : 'var(--muted)'}"></span>${d?.status || d?.note ? 'Tag bearbeiten' : 'Tag eintragen'}</button>
         <button class="btn" data-a="injury"><span class="ic" style="background:var(--warn)"></span>Verletzung melden</button>
@@ -103,14 +102,13 @@ export async function render(el, rerender) {
     </div>`;
 
   const actions = {
-    kraft: () => { location.hash = '#/kraft'; },
     rolle: () => { location.hash = '#/rolle'; },
     day: () => dayEntrySheet(today, d, rerender),
     injury: () => injurySheet(null, rerender, today)
   };
   $$('[data-a]', el).forEach(b => b.onclick = actions[b.dataset.a]);
   progressCard($('#weekProg', el), sessions, { id: 'heute', title: 'Fortschritt', today, options: ['laufen', 'kraft', 'fussball', 'rad', 'schwimmen'] });
-  $$('[data-body]', el).forEach(b => b.onclick = () => bodySheet(b.dataset.body, today, db.recoveryHistory));
+  $$('[data-body]', el).forEach(b => b.onclick = () => bodySheet(b.dataset.body, today, b.dataset.body === 'vo2' ? async (from, to) => vo2Daily(garminRows, from, to) : db.recoveryHistory));
   const kpi = {
     rest: () => restSheet(map, { year, today }),
     current: () => streakSheet('current', map, { from: `${year - 1}-01-01`, to: today, today }),
