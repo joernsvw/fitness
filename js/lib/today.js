@@ -8,8 +8,8 @@ const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
  * Sieben Tage ab Montag: welche Sportarten, welcher Status, ob vergangen/heute/zukünftig.
  * kind: 'done' (Training), 'status' (Krank, Kater …), 'rest' (vergangen, nichts), 'open' (heute, noch nichts), 'future'.
  */
-export function weekStrip(map, today) {
-  const start = weekStart(today);
+export function weekStrip(map, today, sel = today) {
+  const start = weekStart(sel);
   return WD.map((label, i) => {
     const day = addDays(start, i);
     const d = map.get(day);
@@ -19,7 +19,7 @@ export function weekStrip(map, today) {
     else if (day > today) kind = 'future';
     else if (day === today) kind = d?.status && d.status !== 'nichts' ? 'status' : 'open';
     else kind = d?.status && d.status !== 'nichts' ? 'status' : 'rest';
-    return { day, label, cats, status: d?.status || null, kind, isToday: day === today };
+    return { day, label, cats, status: d?.status || null, kind, isToday: day === today, isSel: day === sel };
   });
 }
 
