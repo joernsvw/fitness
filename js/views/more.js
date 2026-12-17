@@ -1,4 +1,4 @@
-import { esc, $, $$, toast } from '../ui/dom.js';
+import { esc, $, $$, toast, openSheet } from '../ui/dom.js';
 import { injurySheet, injuryLine, dayEntrySheet } from '../ui/forms.js';
 import { DAY_STATUS } from '../lib/sports.js';
 import { dayLabel, localDay } from '../lib/dates.js';
@@ -26,7 +26,8 @@ export async function render(el, rerender) {
   const garminRow = gs ? `<li><span class="main"><div class="t">Garmin <span style="color:${gs.garmin.eingerichtet && gExp?.level !== 'abgelaufen' ? 'var(--accent-2)' : 'var(--muted)'}">${gs.garmin.eingerichtet ? '●' : '○'}</span></div>
       <div class="m">${!gs.garmin.eingerichtet ? 'GitHub-Secret GARMIN_API_KEY fehlt noch'
         : `${gConn?.last_sync_at ? 'zuletzt ' + fmtTs(gConn.last_sync_at) + ' · ' : ''}<span class="${gExp && gExp.level !== 'ok' ? 'error' : ''}">Schlüssel ${gExp?.level === 'abgelaufen' ? 'abgelaufen am' : 'gültig bis'} ${gExp ? new Date(gExp.day + 'T12:00:00Z').toLocaleDateString('de-DE') : '?'}${gExp?.level === 'bald' ? ` (noch ${gExp.days} Tage)` : ''}</span>`}</div>
-      ${gExp && gExp.level !== 'ok' ? '<div class="m small">Neuen Schlüssel in Garmin Connect erstellen (Einstellungen → Personal API) und als GitHub-Secret GARMIN_API_KEY ersetzen.</div>' : ''}</span>
+      ${gs.garmin.eingerichtet ? `<div class="m">${gs.garmin.token_bis && Date.parse(gs.garmin.token_bis) > Date.now() ? `Token vom Apps Script bis ${fmtTs(gs.garmin.token_bis)}` : `<span class="error">Kein Token vom Apps Script</span>${gs.garmin.relay ? '' : ' · Relay noch nicht eingerichtet'}`} · <button class="link" data-relay style="background:none;border:0;padding:0;color:var(--accent-2)">Relay-Schlüssel</button></div>` : ''}
+      ${gExp && gExp.level !== 'ok' ? '<div class="m small">Neuen Schlüssel in Garmin Connect erstellen (Einstellungen → Personal API) und als GitHub-Secret GARMIN_API_KEY sowie im Apps Script ersetzen.</div>' : ''}</span>
       ${gs.garmin.eingerichtet ? `<label class="btn ghost" style="position:relative">Ablauf<input type="date" data-gexp value="${gExp?.day || ''}" style="position:absolute;inset:0;opacity:0"></label>` : ''}</li>
     <li><span class="main"><div class="t">Intervals.icu <span style="color:${gs.intervals.eingerichtet ? 'var(--accent-2)' : 'var(--muted)'}">${gs.intervals.eingerichtet ? '●' : '○'}</span></div>
       <div class="m">${gs.intervals.eingerichtet ? 'Workouts gehen über Intervals auf die Garmin-Uhr' : 'Für Workouts auf der Uhr: Secrets INTERVALS_API_KEY und INTERVALS_ATHLETE_ID'}</div></span></li>` : '';
@@ -99,6 +100,24 @@ export async function render(el, rerender) {
     } catch (e) { toast(e.message); }
     rerender();
   };
+  const rl = $('[data-relay]', el);
+  if (rl) rl.onclick = () => openSheet('Garmin-Token-Relay', (box, close) => {
+    box.innerHTML = `<p class="small" style="margin-top:0">Garmin gibt Cloud-Servern keinen Token. Ein Google Apps Script holt ihn alle 12 Stunden und gibt ihn an die App.
+      Der Code steht in <a href="https://github.com/joernsvw/fitness/blob/main/tools/garmin-token-relay.gs" target="_blank" rel="noopener">tools/garmin-token-relay.gs</a>.</p>
+      <p class="small">${gs.garmin.relay ? 'Ein neuer Schlüssel macht den bisherigen ungültig.' : 'Erzeuge den Schlüssel und trag ihn im Apps Script als RELAY_KEY ein.'}</p>
+      <button class="btn primary block" data-rk>${gs.garmin.relay ? 'Neuen Relay-Schlüssel erzeugen' : 'Relay-Schlüssel erzeugen'}</button>
+      <div data-rkout></div>`;
+    $('[data-rk]', box).onclick = async e => {
+      e.target.disabled = true;
+      try {
+        const { key } = await db.garminRelayKey();
+        $('[data-rkout]', box).innerHTML = `<p class="small">Nur jetzt sichtbar. Kopieren und im Apps Script unter Script-Properties als <b>RELAY_KEY</b> eintragen:</p>
+          <input readonly value="${esc(key)}" style="width:100%;font-family:monospace" data-rkv><button class="btn ghost block" data-rkc style="margin-top:8px">Kopieren</button>`;
+        $('[data-rkc]', box).onclick = async () => { await navigator.clipboard.writeText(key).catch(() => {}); toast('Kopiert'); };
+        $('[data-rkv]', box).select();
+      } catch (err) { toast(err.message); e.target.disabled = false; }
+    };
+  });
   const ge = $('[data-gexp]', el);
   if (ge) ge.onchange = async () => {
     if (!ge.value) return;

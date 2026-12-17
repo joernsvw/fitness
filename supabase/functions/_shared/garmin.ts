@@ -23,14 +23,42 @@ async function fingerprint(s: string) {
 
 let cached: { token: string; until: number } | null = null;
 
-/** Schlüssel gegen Bearer-Token tauschen (Antwort ist ein nackter JWT, vorsichtshalber auch JSON erlaubt). */
-export async function garminToken(): Promise<string> {
+/** Ablauf (ms) aus dem exp eines JWT, sonst null */
+export function jwtExpiry(token: string): number | null {
+  try {
+    const p = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const exp = Number(JSON.parse(atob(p + '='.repeat((4 - p.length % 4) % 4))).exp);
+    return Number.isFinite(exp) ? exp * 1000 : null;
+  } catch { return null; }
+}
+
+/**
+ * Token vom Apps-Script-Relay speichern. Garmin gibt seit Dezember 2026 keine Tokens an Rechenzentrums-IPs
+ * (Supabase, AWS, Azure) aus; ein woanders geholter Token funktioniert aber auch von hier.
+ */
+export async function saveRelayToken(db: SupabaseClient, token: string) {
+  const exp = jwtExpiry(token);
+  if (!exp || exp < Date.now() + 600_000) throw new Error('Token ungültig oder abgelaufen');
+  const { error } = await db.from('app_keys').upsert({ name: 'garmin_token', value: { token, exp } });
+  if (error) throw new Error(error.message);
+  cached = { token, until: exp - 600_000 };
+  return new Date(exp).toISOString();
+}
+
+/** Bearer-Token: zuerst vom Relay gespeicherter, sonst direkt tauschen (klappt von Supabase aus derzeit nicht). */
+export async function garminToken(db?: SupabaseClient): Promise<string> {
   if (cached && cached.until > Date.now()) return cached.token;
+  if (db) {
+    const { data } = await db.from('app_keys').select('value').eq('name', 'garmin_token').maybeSingle();
+    const v = data?.value as { token: string; exp: number } | undefined;
+    if (v && v.exp > Date.now() + 600_000) { cached = { token: v.token, until: v.exp - 600_000 }; return v.token; }
+  }
   const key = garminKey();
   if (!key) throw new Error('GitHub-Secret GARMIN_API_KEY fehlt');
   const res = await fetch(TOKEN_URL, { method: 'POST', headers: { Authorization: `ApiKey ${key}`, Accept: '*/*' } });   // Accept wie Garmins eigener Client
   const text = (await res.text()).trim();
   if (res.status === 401 || res.status === 403) throw new Error(`Garmin-Schlüssel abgelehnt (${res.status}). Abgelaufen? Neuen Schlüssel als GARMIN_API_KEY eintragen.`);
+  if (res.status === 500 && !text) throw new Error('Garmin gibt Cloud-Servern keinen Token. Läuft das Apps Script (Garmin-Token-Relay)? Kein gültiger Token vom Relay gespeichert.');
   if (!res.ok) throw new Error(`Garmin-Token: ${res.status} ${text.slice(0, 160)} (Schlüssel ${key.length} Zeichen)`);
   let token = text;
   if (text.startsWith('{')) { const j = JSON.parse(text); token = j.access_token || j.accessToken || j.token; }
@@ -102,7 +130,7 @@ async function racePredictions(token: string, from: string, to: string) {
 
 export async function syncGarmin(db: SupabaseClient, userId: string, sinceMs: number, untilMs?: number) {
   await ensureGarminConnection(db, userId);
-  const token = await garminToken();
+  const token = await garminToken(db);
   const from = localDay(new Date(sinceMs));
   const to = untilMs ? addDays(localDay(new Date(untilMs)), -1) : localDay(new Date());
 
