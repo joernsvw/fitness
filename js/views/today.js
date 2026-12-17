@@ -1,7 +1,8 @@
 import { esc, $, $$, toast } from '../ui/dom.js';
 import { CATEGORIES, CATEGORY_KEYS, DAY_STATUS, STATUS_KEYS } from '../lib/sports.js';
 import { buildDayMap, computeStats } from '../lib/stats.js';
-import { dayLabel, localDay } from '../lib/dates.js';
+import { dayLabel, localDay, weekStart } from '../lib/dates.js';
+import { loadWeek, itemLine, itemSheet } from './plan.js';
 import { dayEntrySheet, injurySheet, injuryLine, sessionLine, sessionSheet } from '../ui/forms.js';
 import * as db from '../db.js';
 import { config } from '../config.js';
@@ -13,6 +14,9 @@ export async function render(el, rerender) {
     db.sessions(`${year}-01-01`, `${year}-12-31`), db.statuses(`${year}-01-01`, `${year}-12-31`), db.latestRecovery(), db.injuries()
   ]);
   const active = injuries.filter(i => !i.end_day);
+  const week = await loadWeek(weekStart(today)).catch(() => []);
+  const todayPlan = week.find(x => x.day === today);
+  const planned = todayPlan?.items || [], planWarn = todayPlan?.warnings || [];
   const map = buildDayMap(sessions, statuses);
   const st = computeStats(map, { year, today });
   const d = map.get(today);
@@ -63,8 +67,9 @@ export async function render(el, rerender) {
     ${todays.length ? `<section class="card"><h2>Heute</h2><ul class="list">${todays.map(sessionLine).join('')}</ul></section>` : ''}
 
     <section class="card">
-      <h2>Heute geplant</h2>
-      <div class="soon">Der flexible Wochenplan mit deinen Fußballterminen kommt in <b>Etappe 6</b>.</div>
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Heute geplant</h2><a class="btn ghost" href="#/plan" style="padding:6px 12px;text-decoration:none">Woche</a></div>
+      ${planned.length ? `<ul class="list">${planned.map(itemLine).join('')}</ul>` : '<p class="muted small" style="margin:8px 0 0">Nichts geplant. Ein Training, und der Tag zählt.</p>'}
+      ${planWarn.map(w => `<p class="small" style="color:var(--warn);margin:6px 0 0">⚠ ${esc(w)}</p>`).join('')}
     </section>
 
     <section class="card">
@@ -85,4 +90,5 @@ export async function render(el, rerender) {
   $$('[data-a]', el).forEach(b => b.onclick = actions[b.dataset.a]);
   $$('[data-injury]', el).forEach(b => b.onclick = () => injurySheet(injuries.find(i => String(i.id) === b.dataset.injury), rerender));
   $$('[data-session]', el).forEach(b => b.onclick = () => sessionSheet(todays.find(s => String(s.id) === b.dataset.session), rerender, todays));
+  $$('[data-item]', el).forEach(b => b.onclick = () => itemSheet(planned.find(i => i.key === b.dataset.item), rerender));
 }

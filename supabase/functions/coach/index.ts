@@ -5,7 +5,8 @@
 import Anthropic from 'npm:@anthropic-ai/sdk@1.20.0';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.120.0';
 import { admin, env, handle, json, requireUser, HttpError } from '../_shared/env.ts';
-import { localDay, addDays } from '../_shared/lib/dates.js';
+import { localDay, addDays, weekStart, weekday } from '../_shared/lib/dates.js';
+import { buildWeek, weekForPrompt } from '../_shared/lib/plan.js';
 import { exerciseHistory, records } from '../_shared/lib/strength.js';
 import { EFFORT_NAMES, effortName, fmtEffort, topEfforts } from '../_shared/lib/efforts.js';
 import { compactDetail, compactStats, compactListItem } from '../_shared/lib/stravaDetail.js';
@@ -38,6 +39,7 @@ Wie du arbeitest:
 - Stütze Aussagen auf seine Daten. Wenn dir etwas fehlt, nutze die Werkzeuge statt zu raten. Sag ehrlich, wenn Daten fehlen.
 - Bestzeiten/Rekorde über Distanzen (z. B. 5 km, 10 km, Halbmarathon) kommen ausschließlich aus dem Werkzeug bestzeiten (von Strava gemessen, auch Teilstücke längerer Läufe).
   Leite sie nie aus Gesamtdauer und Distanz einzelner Einheiten ab. Liefert bestzeiten nichts, sag klar, dass dir die Bestzeiten noch fehlen, und nenne keine Zahl.
+- Fragen zum Wochenplan beantwortest du mit plan_abfragen. Ändern kann er den Plan selbst in der App (Tab Plan, „Woche neu planen").
 - Für Fragen zu einzelnen Strava-Aktivitäten (Splits, Runden, Pulszonen, Beschreibung) suchst du sie mit strava_suchen und holst sie mit strava_details live von Strava.
   Laufende Summen/Gesamtkilometer laut Strava liefert strava_statistik.
 - Gesamtdaten aus dem Google Sheet (Quelle sheet) sind Tageswerte ohne Teilstrecken; daraus lassen sich keine Bestzeiten ablesen.
@@ -171,6 +173,11 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: 'object', properties: {}, additionalProperties: false }
   },
   {
+    name: 'plan_abfragen',
+    description: 'Wochenplan (Mo–So): feste Fußballtermine, geplante Einheiten mit Intensität, Status (abgesagt/verschoben), was schon erledigt ist, Regel-Hinweise.',
+    input_schema: { type: 'object', properties: { woche: { type: 'string', description: 'irgendein Tag der Woche, YYYY-MM-DD; leer = aktuelle Woche' } }, additionalProperties: false }
+  },
+  {
     name: 'verletzungen',
     description: 'Alle Verletzungen (aktiv und abgeheilt) mit Verlauf der Check-ins.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false }
@@ -192,6 +199,10 @@ async function runTool(db: SupabaseClient, u: string, name: string, input: Row):
     case 'verletzungen': return injuries(db, u);
     case 'bestzeiten': return bests(db, u, input);
     case 'strava_suchen': return stravaSearch(db, u, input);
+    case 'plan_abfragen': {
+      const d = typeof input.woche === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.woche) ? input.woche : localDay(new Date());
+      return weekPlan(db, u, weekStart(d)).then(w => w.map(x => ({ ...weekForPrompt([x])[0], hinweise: x.warnings.length ? x.warnings : undefined })));
+    }
     case 'strava_details': return stravaDetails(db, u, String(input.id || ''));
     case 'strava_statistik': return stravaStats(db, u);
     default: throw new Error(`Unbekanntes Werkzeug ${name}`);
@@ -270,6 +281,80 @@ async function stravaStats(db: SupabaseClient, u: string) {
   return { ...compactStats(st), pulszonen: hr?.zones?.map((x, i) => ({ zone: i + 1, bereich: x.max > 0 ? `${x.min}–${x.max}` : `ab ${x.min}` })) };
 }
 
+/** Woche aus Serien, Plan-Zeilen und Ist-Einheiten */
+async function weekPlan(db: SupabaseClient, u: string, from: string) {
+  const to = addDays(from, 6);
+  const [r, p, s] = await Promise.all([
+    db.from('recurring_events').select('*').eq('user_id', u).or(`valid_to.is.null,valid_to.gte.${from}`).lte('valid_from', to),
+    db.from('planned_sessions').select('*').eq('user_id', u).gte('day', from).lte('day', to),
+    db.from('sessions').select('day, category, subtype, title').eq('user_id', u).gte('day', from).lte('day', to)
+  ]);
+  return buildWeek({ from, recurring: r.data || [], planned: p.data || [], sessions: s.data || [] });
+}
+
+const PLAN_SCHEMA = {
+  type: 'object',
+  properties: {
+    begruendung: { type: 'string', description: '1–3 kurze Sätze, warum die Woche so aussieht' },
+    einheiten: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          tag: { type: 'string', description: 'YYYY-MM-DD innerhalb der Woche' },
+          sportart: { type: 'string', enum: ['laufen', 'kraft', 'rad', 'schwimmen', 'sonstiges'] },
+          titel: { type: 'string' },
+          intensitaet: { type: 'string', enum: ['locker', 'mittel', 'hart'] },
+          details: { type: 'string', description: 'Dauer/Umfang/Inhalt, kurz' }
+        },
+        required: ['tag', 'sportart', 'titel', 'intensitaet', 'details'],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ['begruendung', 'einheiten'],
+  additionalProperties: false
+};
+
+const PLAN_RULES = `Plane jetzt die flexiblen Einheiten einer Woche. Regeln:
+- Fußballtermine (fest) sind gesetzt und werden nicht verschoben oder doppelt eingetragen. Abgesagte Termine sind frei.
+- Kein hartes Laufen und kein Beintraining am Tag vor einem Spiel. Am Tag nach einem Spiel nur locker oder Pause.
+- Ziel: möglichst an jedem Tag etwas (auch kurz/locker), aber Verletzungen und schlechte Recovery berücksichtigen.
+- Mischung aus Zone-2-Läufen, einer harten Laufeinheit wenn es passt, 1–2× Kraft, Rad/Schwimmen als lockere Alternative.
+- An Fußballtagen höchstens eine kurze lockere Ergänzung (z. B. Mobility, Oberkörper), meist nichts.
+- Bereits erledigte Tage und vergangene Tage nicht neu beplanen. Wünsche von Jörn haben Vorrang.
+- Titel kurz und so, wie er sie in der App liest (z. B. „Lauf - Zone 2", „Intervalle 6×800 m", „Kraft Oberkörper").`;
+
+async function proposeWeek(db: SupabaseClient, u: string, client: Anthropic, start: string, wishes: string) {
+  const today = localDay(new Date());
+  const [week, hist, inj] = await Promise.all([weekPlan(db, u, start), daySummaries(db, u, addDays(today, -13), today), injuries(db, u)]);
+  const active = (inj as Row[]).filter(i => !i.end_day);
+  const prompt = `Heute ist ${today}. Woche: ${start} bis ${addDays(start, 6)} (planbar ab ${start > today ? start : today}).
+Aktuelle Woche mit festen Terminen, Geplantem und Erledigtem: ${JSON.stringify(weekForPrompt(week))}
+Letzte 14 Tage: ${JSON.stringify(hist)}
+Aktive Verletzungen: ${active.length ? JSON.stringify(active) : 'keine'}
+Wünsche: ${wishes || 'keine'}`;
+  const res = await client.beta.messages.create({
+    model: MODEL, max_tokens: 16000,
+    system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }, { type: 'text', text: PLAN_RULES }],
+    messages: [{ role: 'user', content: prompt }],
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: PLAN_SCHEMA } },
+    betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default'
+  } as never) as unknown as Anthropic.Message;
+  const us = res.usage as unknown as Row;
+  const tok = { input: Number(us.input_tokens || 0), output: Number(us.output_tokens || 0), cacheRead: Number(us.cache_read_input_tokens || 0), cacheWrite: Number(us.cache_creation_input_tokens || 0) };
+  const usd = Math.round((tok.input * PRICE.input + tok.output * PRICE.output + tok.cacheRead * PRICE.cacheRead + tok.cacheWrite * PRICE.cacheWrite) / 1e6 * 10000) / 10000;
+  // Kosten zählen mit, aber als eigenes „Gespräch", das im Chat nicht auftaucht
+  await db.from('coach_messages').insert({ user_id: u, conversation_id: crypto.randomUUID(), role: 'assistant', content: { text: `Wochenplan ${start}`, kind: 'plan', usd, tokens: tok } });
+  if (res.stop_reason === 'refusal') throw new HttpError(422, 'Claude konnte diesmal keinen Plan vorschlagen.');
+  const text = res.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('');
+  let out: { begruendung?: string; einheiten?: Row[] };
+  try { out = JSON.parse(text); } catch { throw new HttpError(502, 'Plan-Antwort war unvollständig, bitte noch mal versuchen.'); }
+  const end = addDays(start, 6);
+  const einheiten = (out.einheiten || []).filter(e => typeof e.tag === 'string' && e.tag >= start && e.tag <= end && e.tag >= today);
+  return { begruendung: out.begruendung || '', einheiten, usd };
+}
+
 /** Kontext, der jeder Antwort mitgegeben wird. */
 async function context(db: SupabaseClient, u: string) {
   const today = localDay(new Date());
@@ -289,7 +374,8 @@ Deno.serve(handle(async req => {
   // neuestes Gespräch bestimmen
   let conv: string | null = body.conversation_id || null;
   if (!conv && body.action !== 'new') {
-    const { data } = await db.from('coach_messages').select('conversation_id').eq('user_id', u).order('created_at', { ascending: false }).limit(1);
+    const { data } = await db.from('coach_messages').select('conversation_id').eq('user_id', u).or('content->>kind.is.null,content->>kind.neq.plan')
+      .order('created_at', { ascending: false }).limit(1);
     conv = (data?.[0]?.conversation_id as string) || null;
   }
   if (body.action === 'new') return json({ conversation_id: crypto.randomUUID(), messages: [] });
@@ -298,6 +384,14 @@ Deno.serve(handle(async req => {
     : [];
   if (body.action === 'history') return json({ conversation_id: conv, messages: await loadHistory() });
   if (body.action === 'spend') { const m = await monthSpend(db, u); return json({ month_usd: Math.round(m * 100) / 100, limit: SPEND_WARN_USD, warn: m >= SPEND_WARN_USD }); }
+
+  if (body.action === 'plan') {
+    const ws = String(body.week_start || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ws) || weekday(ws) !== 1) throw new HttpError(400, 'week_start muss ein Montag sein');
+    const r = await proposeWeek(db, u, new Anthropic({ apiKey: env('ANTHROPIC_API_KEY') }), ws, String(body.wishes || '').slice(0, 300));
+    const m = await monthSpend(db, u);
+    return json({ ...r, month_usd: Math.round(m * 100) / 100, warn: m >= SPEND_WARN_USD });
+  }
 
   const text = String(body.message || '').trim();
   if (!text) throw new HttpError(400, 'Nachricht fehlt');

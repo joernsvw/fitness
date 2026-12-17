@@ -375,3 +375,69 @@ export async function coachSpend() {
   if (state.mode === 'demo') return { month_usd: 0.42, limit: 100, warn: false };
   return invoke('coach', { action: 'spend' });
 }
+
+// ---------- Plan ----------
+// Feste Fußballtermine: recurring_events (wöchentlich) oder planned_sessions kind 'fixed' (einmalig).
+// Eine planned_sessions-Zeile mit recurring_event_id überschreibt das Vorkommen an diesem Tag (abgesagt/verschoben).
+function demoPlan() {
+  if (!demo.recurring) {
+    demo.recurring = [
+      { id: 'demo-r1', category: 'fussball', kind: 'training', weekday: 2, start_time: '19:00', duration_min: 90, valid_from: `${config.year}-01-01` },
+      { id: 'demo-r2', category: 'fussball', kind: 'training', weekday: 4, start_time: '19:00', duration_min: 90, valid_from: `${config.year}-01-01` },
+      { id: 'demo-r3', category: 'fussball', kind: 'spiel', weekday: 5, start_time: '19:30', duration_min: 120, valid_from: `${config.year}-01-01` }
+    ];
+    demo.planned = [];
+  }
+  return demo;
+}
+let demoId = 0;
+
+export async function planData(from, to) {
+  if (state.mode === 'demo') {
+    const d = demoPlan();
+    return { recurring: d.recurring.filter(r => !r.valid_to || r.valid_to >= from), planned: d.planned.filter(p => p.day >= from && p.day <= to) };
+  }
+  const [recurring, planned] = await Promise.all([
+    sb.from('recurring_events').select('*').or(`valid_to.is.null,valid_to.gte.${from}`).lte('valid_from', to),
+    sb.from('planned_sessions').select('*').gte('day', from).lte('day', to).order('sort')
+  ]);
+  return { recurring: must(recurring), planned: must(planned) };
+}
+
+export async function addRecurring(row) {
+  if (state.mode === 'demo') { demoPlan().recurring.push({ id: `demo-r${++demoId + 10}`, ...row }); return; }
+  must(await sb.from('recurring_events').insert(row));
+}
+/** Serie ab einem Tag beenden (Vorkommen davor bleiben) */
+export async function endRecurring(id, lastDay) {
+  if (state.mode === 'demo') { const r = demoPlan().recurring.find(x => x.id === id); if (r) r.valid_to = lastDay; return; }
+  must(await sb.from('recurring_events').update({ valid_to: lastDay }).eq('id', id));
+}
+export async function addPlanned(rows) {
+  const list = (Array.isArray(rows) ? rows : [rows]).map(r => ({ kind: 'flexible', status: 'geplant', ...r }));
+  if (state.mode === 'demo') { demoPlan().planned.push(...list.map(r => ({ id: `demo-p${++demoId}`, ...r }))); return; }
+  must(await sb.from('planned_sessions').insert(list));
+}
+export async function updatePlanned(id, patch) {
+  if (state.mode === 'demo') { Object.assign(demoPlan().planned.find(p => p.id === id) || {}, patch); return; }
+  must(await sb.from('planned_sessions').update(patch).eq('id', id));
+}
+export async function deletePlanned(id) {
+  if (state.mode === 'demo') { demoPlan().planned = demo.planned.filter(p => p.id !== id); return; }
+  must(await sb.from('planned_sessions').delete().eq('id', id));
+}
+/** Claude schlägt flexible Einheiten für die Woche vor (nichts wird gespeichert) */
+export async function proposeWeek(week_start, wishes) {
+  if (state.mode === 'demo') {
+    return {
+      begruendung: 'Demo: Zwei lockere Läufe, ein Intervall-Tag mit Abstand zum Spiel und Oberkörper-Kraft.',
+      einheiten: [
+        { tag: week_start, sportart: 'kraft', titel: 'Kraft Oberkörper', intensitaet: 'mittel', details: '45 min' },
+        { tag: addDays(week_start, 2), sportart: 'laufen', titel: 'Intervalle 5×1000 m', intensitaet: 'hart', details: 'Ein- und Auslaufen je 10 min' },
+        { tag: addDays(week_start, 5), sportart: 'laufen', titel: 'Lauf - Zone 2', intensitaet: 'locker', details: '50 min' },
+        { tag: addDays(week_start, 6), sportart: 'rad', titel: 'Rolle locker', intensitaet: 'locker', details: '60 min' }
+      ]
+    };
+  }
+  return invoke('coach', { action: 'plan', week_start, wishes });
+}

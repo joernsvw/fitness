@@ -1,7 +1,7 @@
-// Abgleich: aus der App („Jetzt synchronisieren", eingeloggt) oder nachts per GitHub Action (x-app-secret).
+// Abgleich: aus der App („Jetzt synchronisieren", eingeloggt) oder nachts per GitHub Action (x-app-secret-sha256).
 // Body: { days?: number (Standard 7), since?: 'YYYY-MM-DD', until?: 'YYYY-MM-DD' (exklusiv), provider?: 'strava' | 'whoop' }
 // Der Historien-Import ruft das monatsweise auf, damit kein Aufruf zu lange läuft.
-import { admin, env, handle, json, requireUser, log } from '../_shared/env.ts';
+import { admin, handle, json, requireUser, log, isCron } from '../_shared/env.ts';
 import { syncStrava, backfillBestEfforts } from '../_shared/strava.ts';
 import { syncWhoop } from '../_shared/whoop.ts';
 import { remerge } from '../_shared/merge-db.ts';
@@ -10,7 +10,7 @@ import { addDays } from '../_shared/lib/dates.js';
 Deno.serve(handle(async req => {
   const db = admin();
   const body = await req.json().catch(() => ({}));
-  const cron = req.headers.get('x-app-secret') === env('APP_SECRET');
+  const cron = await isCron(req);
   let users: string[];
   if (cron) {
     const { data } = await db.from('connections').select('user_id');
