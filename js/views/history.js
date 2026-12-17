@@ -2,12 +2,14 @@ import { esc, $, $$, toast } from '../ui/dom.js';
 import { CATEGORIES, FILTERS, CATEGORY_KEYS, DAY_STATUS, STATUS_KEYS } from '../lib/sports.js';
 import { buildDayMap, computeStats, filterCategories } from '../lib/stats.js';
 import { weekLog, bubbleLabel } from '../lib/weeklog.js';
-import { dayLabel, localDay, fmtDuration, fmtKm, parseDay } from '../lib/dates.js';
+import { dayLabel, localDay, fmtDuration, fmtKm, parseDay, addDays } from '../lib/dates.js';
 import { heatmapSvg, legendHtml, columnX } from '../ui/heatmap.js';
 import { sessionLine, sessionSheet, dayEntrySheet } from '../ui/forms.js';
 import * as db from '../db.js';
 import { config } from '../config.js';
 import { explainDisabled } from '../ui/buttons.js';
+import { progressCard } from '../ui/progress.js';
+import { streakSheet, restSheet } from '../ui/streaks.js';
 
 const ui = { filter: JSON.parse(localStorage.getItem('fitness.filter') || '[]'), selected: null, year: null, weeks: 6 };
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -42,7 +44,8 @@ export async function render(el, rerender) {
   const today = localDay(new Date());
   ui.year ||= config.year;
   const year = ui.year;
-  const [sessions, statuses] = await Promise.all([db.sessions(`${year}-01-01`, `${year}-12-31`), db.statuses(`${year}-01-01`, `${year}-12-31`)]);
+  const [sessions, statuses, lastYear] = await Promise.all([db.sessions(`${year}-01-01`, `${year}-12-31`), db.statuses(`${year}-01-01`, `${year}-12-31`),
+    db.sessions(addDays(today, -371), today)]);
   const map = buildDayMap(sessions, statuses);
   const cats = filterCategories(ui.filter);
   const endDay = year < +today.slice(0, 4) ? `${year}-12-31` : today;
@@ -70,12 +73,16 @@ export async function render(el, rerender) {
     </section>
 
     <div class="kpis" style="margin-bottom:14px">
-      <div class="kpi hero alert"><div><div class="l">Ruhetage</div><div class="v">${st.rest.total}</div></div>
-        <div class="l" style="text-align:right">${[['ohne Grund', st.rest.ohne + st.rest.nichts], ...STATUS_KEYS.filter(k => k !== 'nichts').map(k => [DAY_STATUS[k].label, st.statusDays[k]])].filter(([, n]) => n).map(([l, n]) => `${l} ${n}`).join(' · ')}<br>von ${st.days} Tagen</div></div>
+      <button class="kpi hero alert" data-k="rest"><div><div class="l">Ruhetage ›</div><div class="v">${st.rest.total}</div></div>
+        <div class="l" style="text-align:right">${[['ohne Grund', st.rest.ohne + st.rest.nichts], ...STATUS_KEYS.filter(k => k !== 'nichts').map(k => [DAY_STATUS[k].label, st.statusDays[k]])].filter(([, n]) => n).map(([l, n]) => `${l} ${n}`).join(' · ')}<br>von ${st.days} Tagen</div></button>
       <div class="kpi"><div class="v">${filterOn ? st.matching : st.active}</div><div class="l">${filterOn ? 'Tage mit Auswahl' : 'Aktive Tage'}</div></div>
-      <div class="kpi"><div class="v">${filterOn ? st.longestMatch : st.longestStreak}</div><div class="l">Längste Serie</div></div>
-      <div class="kpi"><div class="v">${st.currentStreak}</div><div class="l">Aktuelle Serie</div></div>
+      <button class="kpi" data-k="longest"><div class="v">${filterOn ? st.longestMatch : st.longestStreak}</div><div class="l">Längste Serie ›</div></button>
+      <button class="kpi" data-k="current"><div class="v">${st.currentStreak}</div><div class="l">Aktuelle Serie ›</div></button>
     </div>
+
+    <section class="card" id="progLaufen"></section>
+    <section class="card" id="progKraft"></section>
+    <section class="card" id="progSport"></section>
 
     <section class="card">
       <h2>Tage pro Sportart</h2>
@@ -113,6 +120,15 @@ export async function render(el, rerender) {
   if (more) more.onclick = () => { ui.weeks += 8; rerender(); };
   $$('[data-y]', el).forEach(b => b.onclick = () => { if (b.getAttribute('aria-disabled') === 'true') return; ui.year += +b.dataset.y; ui.selected = null; ui.weeks = 6; rerender(); });
   explainDisabled(el, toast);
+  progressCard($('#progLaufen', el), lastYear, { id: 'laufen', title: 'Laufen', today, cat: 'laufen' });
+  progressCard($('#progKraft', el), lastYear, { id: 'kraft', title: 'Kraft', today, cat: 'kraft' });
+  progressCard($('#progSport', el), lastYear, { id: 'sport', title: 'Sport', today, options: ['fussball', 'rad', 'schwimmen', 'sonstiges'] });
+  const kpi = {
+    rest: () => restSheet(map, { year, today: endDay }),
+    current: () => streakSheet('current', map, { from: `${year}-01-01`, to: endDay, today }),
+    longest: () => streakSheet('longest', map, { from: `${year}-01-01`, to: endDay, today })
+  };
+  $$('[data-k]', el).forEach(b => b.onclick = kpi[b.dataset.k]);
   const bySession = id => sessions.find(s => String(s.id) === id);
   const bindSessions = root => $$('[data-session]', root).forEach(b => b.onclick = () => { const x = bySession(b.dataset.session); sessionSheet(x, rerender, sessions.filter(o => o.day === x.day)); });
   bindSessions(el);

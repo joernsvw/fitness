@@ -64,11 +64,13 @@ export function demoData(year, today) {
 
   // Recovery-Verlauf (WHOOP-ähnlich), letzter Tag = heute wie bisher
   const recoveryRows = [];
-  for (let i = 119; i >= 0; i--) {
+  for (let i = 364; i >= 0; i--) {
     const day = addDays(today, -i), wave = Math.sin(i / 9);
     recoveryRows.push({ day, recovery_score: Math.round(60 + wave * 15 + (r() - 0.5) * 25), hrv_ms: Math.round(70 + wave * 8 + (r() - 0.5) * 14),
       rhr: Math.round(49 - wave * 2 + (r() - 0.5) * 4), sleep_hours: +(7.2 + (r() - 0.5) * 1.6).toFixed(1),
       sleep_performance: Math.round(78 + (r() - 0.5) * 24), day_strain: +(9 + wave * 3 + (r() - 0.5) * 6).toFixed(1) });
+    const last = recoveryRows.at(-1);
+    if (i < 60) last.rhr_sleep = +(last.rhr + 3.5 + (r() - 0.5) * 2.4).toFixed(1);   // eigene Rechnung erst seit kurzem
   }
   Object.assign(recoveryRows.at(-1), { recovery_score: 64, hrv_ms: 71, rhr: 49 });
 
