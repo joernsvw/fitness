@@ -5,7 +5,7 @@
 import { admin, handle, json, requireUser, isCron, log, HttpError } from '../_shared/env.ts';
 import { sheetsApi } from '../_shared/google.ts';
 import { buildDayMap } from '../_shared/lib/stats.js';
-import { yearData, tabName, firstMonday, FIRST_YEAR } from '../_shared/lib/sheetBackup.js';
+import { yearData, tabName, firstMonday, calendarMonthLines, FIRST_YEAR } from '../_shared/lib/sheetBackup.js';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.120.0';
 
 const berlinDay = (d = new Date()) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
@@ -34,16 +34,40 @@ async function alignCalendar(year: number) {
   return shift;
 }
 
+/** A1-Spalte → 0-basierter Index (BR → 69) */
+const colIndex = (a: string) => [...a].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+
+/**
+ * Monatslinien im Wochenkalender neu ziehen: alle inneren Linien entfernen, dann an jedem Monatswechsel
+ * eine Treppenlinie (oben über den ersten Tagen des neuen Monats, links vom 1.). Außenrahmen bleibt.
+ */
+async function drawMonthLines(year: number, sheetId: number) {
+  const m = CALENDAR.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/)!;
+  const c0 = colIndex(m[1]), r0 = +m[2] - 1, c1 = colIndex(m[3]) + 1, r1 = +m[4];
+  const line = { style: 'SOLID', color: { red: 0, green: 0, blue: 0 } };
+  const cell = (r: number, c: number) => ({ sheetId, startRowIndex: r0 + r, endRowIndex: r0 + r + 1, startColumnIndex: c0 + c, endColumnIndex: c0 + c + 1 });
+  const { top, left } = calendarMonthLines(year, r1 - r0);
+  const requests = [
+    { updateBorders: { range: { sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 }, innerHorizontal: { style: 'NONE' }, innerVertical: { style: 'NONE' } } },
+    ...top.map(([r, c]) => ({ updateBorders: { range: cell(r, c), top: line } })),
+    ...left.map(([r, c]) => ({ updateBorders: { range: cell(r, c), left: line } }))
+  ];
+  await sheetsApi(':batchUpdate', { method: 'POST', body: { requests } });
+  return top.length + left.length;
+}
+
 type SheetProps = { sheetId: number; title: string; index: number };
 
-async function ensureTab(year: number): Promise<{ created: boolean }> {
+async function ensureTab(year: number): Promise<{ created: boolean; sheetId: number }> {
   const meta = await sheetsApi('', { query: { fields: 'sheets.properties(sheetId,title,index)' } });
   const tabs: SheetProps[] = meta.sheets.map((s: { properties: SheetProps }) => s.properties);
-  if (tabs.some(t => t.title === tabName(year))) return { created: false };
+  const existing = tabs.find(t => t.title === tabName(year));
+  if (existing) return { created: false, sheetId: existing.sheetId };
   const src = tabs.find(t => t.title === tabName(year - 1));
   if (!src) throw new HttpError(409, `Vorlage „${tabName(year - 1)}" nicht gefunden`);
-  await sheetsApi(':batchUpdate', { method: 'POST', body: { requests: [{ duplicateSheet: {
+  const dup = await sheetsApi(':batchUpdate', { method: 'POST', body: { requests: [{ duplicateSheet: {
     sourceSheetId: src.sheetId, insertSheetIndex: src.index, newSheetName: tabName(year) } }] } });
+  const sheetId: number = dup.replies[0].duplicateSheet.properties.sheetId;
   const t = `'${tabName(year)}'`;
   // Bemerkungen des Vorjahres leeren
   await sheetsApi(`/values/${encodeURIComponent(`${t}!${NOTES}`)}:clear`, { method: 'POST', body: {} });
@@ -65,7 +89,7 @@ async function ensureTab(year: number): Promise<{ created: boolean }> {
     await sheetsApi(`/values/${encodeURIComponent(`${t}!${DATES_COL}2`)}`, {
       method: 'PUT', query: { valueInputOption: 'USER_ENTERED' }, body: { values } });
   }
-  return { created: true };
+  return { created: true, sheetId };
 }
 
 async function backupYear(db: SupabaseClient, user: string, year: number) {
@@ -75,8 +99,9 @@ async function backupYear(db: SupabaseClient, user: string, year: number) {
     db.from('day_status').select('day, status').eq('user_id', user).gte('day', from).lte('day', to)
   ]);
   if (e1 || e2) throw new Error((e1 || e2)!.message);
-  const { created } = await ensureTab(year);
+  const { created, sheetId } = await ensureTab(year);
   const kalender = await alignCalendar(year);
+  await drawMonthLines(year, sheetId);   // idempotent, hält die Monatslinien passend zum Jahr
   const data = yearData(year, buildDayMap(sessions || [], statuses || []), berlinDay());
   const res = await sheetsApi('/values:batchUpdate', { method: 'POST', body: { valueInputOption: 'USER_ENTERED', data } });
   const filled = data.reduce((n, b) => n + b.values.filter(r => r[1]).length, 0);

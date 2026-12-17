@@ -104,3 +104,19 @@ export function firstMonday(year) {
   d.setUTCDate(1 - ((d.getUTCDay() + 6) % 7));
   return d.toISOString().slice(0, 10);
 }
+
+/**
+ * Monatslinien im Wochenkalender (7 Spalten Mo–So, eine Woche pro Zeile, erste Zeile = Woche mit Neujahr).
+ * Liefert die Zellen (0-basiert ab der linken oberen Kalenderecke), die oben bzw. links eine Linie brauchen,
+ * damit jeder Monatswechsel als Treppenlinie am Monatsende abgetrennt ist.
+ */
+export function calendarMonthLines(year, weeks = 53) {
+  const start = Date.parse(firstMonday(year) + 'T00:00:00Z');
+  const key = (r, c) => { const d = new Date(start + (r * 7 + c) * 86400000); return d.getUTCFullYear() * 12 + d.getUTCMonth(); };
+  const top = [], left = [];
+  for (let r = 0; r < weeks; r++) for (let c = 0; c < 7; c++) {
+    if (r > 0 && key(r - 1, c) !== key(r, c)) top.push([r, c]);
+    if (c > 0 && key(r, c - 1) !== key(r, c)) left.push([r, c]);
+  }
+  return { top, left };
+}

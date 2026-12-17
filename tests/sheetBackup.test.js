@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { colName, monthRange, kmText, timeText, dayCells, yearData, firstMonday } from '../js/lib/sheetBackup.js';
+import { colName, monthRange, kmText, timeText, dayCells, yearData, firstMonday, calendarMonthLines } from '../js/lib/sheetBackup.js';
 import { buildDayMap } from '../js/lib/stats.js';
 
 test('Spaltennamen und Monatsbereiche wie in „Sport 2026"', () => {
@@ -50,4 +50,19 @@ test('Jahr: 12 Blöcke, Zukunft leer, nie vor 2027', () => {
 test('Wochenliste startet am Montag vor Neujahr', () => {
   assert.equal(firstMonday(2026), '2025-12-29');
   assert.equal(firstMonday(2027), '2026-12-28');
+});
+
+test('Monatslinien im Kalender 2027 als Treppe am Monatsende', () => {
+  const { top, left } = calendarMonthLines(2027);
+  // Zeile 0: 28.–31.12.2026 | 1.–3.1.2027 → Linie links vom 1.1. (Freitag = Spalte 4)
+  assert.ok(left.some(([r, c]) => r === 0 && c === 4));
+  // 1.2.2027 ist ein Montag (Zeile 5): ganze Zeile oben abgetrennt, keine Linie links
+  assert.deepEqual(top.filter(([r]) => r === 5).map(([, c]) => c), [0, 1, 2, 3, 4, 5, 6]);
+  assert.ok(!left.some(([r]) => r === 5));
+  // 1.3.2027 auch Montag (Zeile 9); 1.4.2027 Donnerstag (Zeile 13, Spalte 3)
+  assert.deepEqual(top.filter(([r]) => r === 13).map(([, c]) => c), [3, 4, 5, 6]);
+  assert.deepEqual(top.filter(([r]) => r === 14).map(([, c]) => c), [0, 1, 2]);
+  assert.ok(left.some(([r, c]) => r === 13 && c === 3));
+  // 12 Monatswechsel innerhalb von 53 Wochen + Neujahr 2028 → 13 senkrechte Stücke höchstens
+  assert.ok(left.length <= 13);
 });
