@@ -251,7 +251,7 @@ function tick() {
   S.spark.push(S.speed * 3.6); S.sparkHr.push(S.hr);
   if (S.spark.length > 120) S.spark.shift();
   if (S.sparkHr.length > 120) S.sparkHr.shift();
-  if (el && document.body.contains(el) && document.visibilityState === 'visible') paintLive();
+  if (el && !el.dataset.gone && document.visibilityState === 'visible') paintLive();
 }
 
 // ---------- Anzeige ----------
@@ -296,7 +296,7 @@ function paintLive() {
 }
 
 function paint() {
-  if (!el || !document.body.contains(el)) return;
+  if (!el || el.dataset.gone) return;
   const b = (id, show) => { const n = q(id); if (n) n.hidden = !show; };
   b('connect', !S.connected); b('hr', !S.hrConnected);
   b('start', S.connected && !S.recording); b('pause', S.recording); b('stop', S.recording);

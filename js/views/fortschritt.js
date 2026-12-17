@@ -1,13 +1,11 @@
-// Kraft-Fortschritt: Sätze je Muskelgruppe pro Woche, Übungen mit geschätztem 1RM und Bestwerten.
-import { esc, $$, openSheet } from '../ui/dom.js';
-import { exerciseHistory, records, muscleVolume, setsSummary } from '../lib/strength.js';
-import { dayLabel, localDay, parseDay } from '../lib/dates.js';
+// Leistung: Laufbestzeiten, Prognose, VO2max. (Kraft läuft über WHOOP, der App-Logger ist raus.)
+import { $$, openSheet } from '../ui/dom.js';
+import { dayLabel, localDay } from '../lib/dates.js';
 import * as db from '../db.js';
 import { fmtEffort, topEfforts, predictRaces, effortHistory, EFFORT_NAMES, EFFORT_DIST } from '../lib/efforts.js';
 import { latestGarmin } from '../lib/garmin.js';
 
 const EFFORT_KM = { '5k': 5, '10k': 10, 'Half-Marathon': 21.0975, Marathon: 42.195 };
-const kg = v => (v == null ? '–' : `${String(v).replace('.', ',')} kg`);
 
 /** Kleine Linie für den 1RM-Verlauf. */
 function spark(values, w = 90, h = 26) {
@@ -15,12 +13,12 @@ function spark(values, w = 90, h = 26) {
   if (v.length < 2) return '';
   const min = Math.min(...v), max = Math.max(...v), span = max - min || 1;
   const pts = v.map((x, i) => `${(i / (v.length - 1) * (w - 4) + 2).toFixed(1)},${(h - 3 - (x - min) / span * (h - 6)).toFixed(1)}`).join(' ');
-  return `<svg width="${w}" height="${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--c-kraft)" stroke-width="2" stroke-linejoin="round"/></svg>`;
+  return `<svg width="${w}" height="${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--accent-2)" stroke-width="2" stroke-linejoin="round"/></svg>`;
 }
 
 export async function render(el) {
   const today = localDay(new Date());
-  const [exercises, sets, efforts, garminRows] = await Promise.all([db.exercises(), db.strengthSets(), db.bestEfforts(), db.garminDaily().catch(() => [])]);
+  const [efforts, garminRows] = await Promise.all([db.bestEfforts(), db.garminDaily().catch(() => [])]);
   const year = Number(today.slice(0, 4));
   const runPRs = [['1k', '1 km'], ['5k', '5 km'], ['10k', '10 km'], ['Half-Marathon', 'Halbmarathon']].map(([n, label]) => ({
     label, all: topEfforts(efforts, n, { limit: 1 })[0], yr: topEfforts(efforts, n, { year, limit: 1 })[0]
@@ -31,15 +29,6 @@ export async function render(el) {
   const vo2 = garminRows.filter(r => r.vo2max != null);
   const targets = ['5k', '10k', 'Half-Marathon', 'Marathon'].map(t => ({ t, own: preds.find(p => p.target === t), gar: garmin.race?.[t] || null })).filter(x => x.own || x.gar);
   const pace = (sec, t) => `${fmtEffort(sec / EFFORT_KM[t])}/km`;
-  const exById = new Map(exercises.map(e => [e.id, e]));
-  const vol = muscleVolume(sets, exById, { today, weeks: 8 });
-  const maxCell = Math.max(1, ...vol.rows.flatMap(r => r.counts));
-
-  const perEx = exercises.map(e => {
-    const h = exerciseHistory(sets.filter(s => s.exercise_id === e.id));
-    return { e, h, rec: records(h) };
-  }).filter(x => x.h.length).sort((a, b) => b.h.at(-1).day.localeCompare(a.h.at(-1).day));
-
   const effDay = r => dayLabel(localDay(new Date(r.start_at)));
   el.innerHTML = `
     <section class="card">
@@ -59,41 +48,9 @@ export async function render(el) {
         <p class="small muted" style="margin:8px 0 0">Eigene Hochrechnung nach Riegel aus deinen Strava-Bestleistungen der letzten 6 Monate, für Halbmarathon und Marathon eher optimistisch, wenn dir die langen Läufe fehlen.${garmin.race ? ` Garmin-Prognose vom ${dayLabel(garmin.race.day)}.` : ''}</p>`
       : '<p class="muted small">Braucht Bestleistungen der letzten 6 Monate von Strava oder die Prognose von Garmin.</p>'}
       ${garmin.vo2max ? `<div class="row" style="justify-content:space-between;margin-top:10px"><span><b>VO2max ${String(garmin.vo2max.value).replace('.', ',')}</b> <span class="small muted">Garmin, ${dayLabel(garmin.vo2max.day)}</span></span>${spark(vo2.slice(-20).map(r => Number(r.vo2max)))}</div>` : ''}
-    </section>
-
-    <section class="card">
-      <h2>Sätze je Muskelgruppe</h2>
-      ${vol.rows.length ? `<div class="mvol" style="grid-template-columns:90px repeat(${vol.weeks.length},1fr)">
-        <span></span>${vol.weeks.map(wk => `<span class="small muted">${parseDay(wk).getUTCDate()}.${parseDay(wk).getUTCMonth() + 1}.</span>`).join('')}
-        ${vol.rows.map(r => `<span class="small">${esc(r.muscle)}</span>${r.counts.map(c => `<span class="cell" style="background:${c ? `color-mix(in srgb, var(--c-kraft) ${Math.round(25 + 75 * c / maxCell)}%, transparent)` : 'var(--empty)'}" title="${c} Sätze">${c ? Math.round(c) : ''}</span>`).join('')}`).join('')}
-      </div><p class="small muted" style="margin:8px 0 0">Arbeitssätze pro Woche, Hauptmuskel zählt voll, Nebenmuskeln halb.</p>`
-      : '<p class="muted small">Noch keine Kraftsätze. Starte ein Training über „Heute“.</p>'}
-    </section>
-
-    <section class="card">
-      <h2>Übungen</h2>
-      <ul class="list">${perEx.map(({ e, h, rec }) => `<li><button class="link" data-ex="${esc(e.id)}"><span class="main"><div class="t">${esc(e.name)}</div>
-        <div class="m">${rec.e1rm ? `1RM ≈ ${kg(rec.e1rm.value)}` : rec.reps ? `max. ${rec.reps.value} Wdh.` : ''} · zuletzt ${dayLabel(h.at(-1).day)}</div></span>
-        <span class="r">${spark(h.slice(-12).map(x => x.e1rm ?? x.maxReps))}</span></button></li>`).join('') || '<li class="muted small">Noch nichts geloggt.</li>'}</ul>
-    </section>
-    <p class="small muted" style="text-align:center"><a href="#/kraft">Zum Kraft-Logger</a></p>`;
+    </section>`;
 
   $$('[data-pr]', el).forEach(b => b.onclick = () => effortSheet(efforts, b.dataset.pr, LABEL));
-  $$('[data-ex]', el).forEach(b => b.onclick = () => {
-    const { e, h, rec } = perEx.find(x => String(x.e.id) === b.dataset.ex);
-    openSheet(e.name, inner => {
-      inner.innerHTML = `
-        <div class="kpis" style="margin-bottom:12px">
-          <div class="kpi"><div class="v">${rec.e1rm ? kg(rec.e1rm.value) : '–'}</div><div class="l">Bestes 1RM (geschätzt)${rec.e1rm ? '<br>' + dayLabel(rec.e1rm.day) : ''}</div></div>
-          <div class="kpi"><div class="v">${rec.weight ? kg(rec.weight.value) : '–'}</div><div class="l">Schwerstes Gewicht</div></div>
-          <div class="kpi"><div class="v">${rec.reps ? rec.reps.value : '–'}</div><div class="l">Meiste Wdh.</div></div>
-        </div>
-        <ul class="list small">${h.slice().reverse().slice(0, 30).map(x => `<li><span class="main"><div class="t">${dayLabel(x.day)}</div>
-          <div class="m">${esc(x.sets.map(s => `${s.weight_kg ? String(s.weight_kg).replace('.', ',') + ' × ' : ''}${s.reps}`).join(' · '))}</div></span>
-          <span class="r">${x.e1rm ? '≈ ' + kg(x.e1rm) : esc(setsSummary(x.sets))}</span></li>`).join('')}</ul>
-        <p class="small muted">1RM geschätzt nach Epley aus dem besten Satz des Tages.</p>`;
-    });
-  });
 }
 
 const paceOf = (r) => `${fmtEffort(r.elapsed_s / (EFFORT_DIST[r.name] / 1000))}/km`;

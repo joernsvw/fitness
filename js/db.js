@@ -22,12 +22,41 @@ export const isConfigured = () => !!(config.supabaseUrl && config.supabaseKey);
 export async function init() {
   if (!isConfigured() || localStorage.getItem('fitness.demo') === '1') return startDemo();
   const { createClient } = await import(SUPABASE_JS);
-  sb = createClient(config.supabaseUrl, config.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true } });
+  sb = createClient(config.supabaseUrl, config.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true }, global: { fetch: cachedFetch } });
   const { data } = await sb.auth.getSession();
   state.mode = 'live';
   state.user = data.session?.user || null;
-  sb.auth.onAuthStateChange((_e, session) => { state.user = session?.user || null; });
+  sb.auth.onAuthStateChange((_e, session) => { state.user = session?.user || null; cache.clear(); });
   return state;
+}
+
+// Kurzer Lese-Cache: Tab-Wechsel zeigen sofort die letzten Daten, statt jedes Mal
+// alles neu zu laden. Jedes Schreiben auf eine Tabelle verwirft deren Einträge;
+// RPC-/Function-Aufrufe (Sync, Import) verwerfen alles.
+const CACHE_MS = 60_000;
+const cache = new Map();
+export function clearCache() { cache.clear(); }
+async function cachedFetch(input, init = {}) {
+  const url = typeof input === 'string' ? input : input.url;
+  const method = (init.method || (typeof input === 'string' ? 'GET' : input.method) || 'GET').toUpperCase();
+  const path = new URL(url).pathname;
+  const rest = path.match(/\/rest\/v1\/([^/?]+)/);
+  if (method !== 'GET' && method !== 'HEAD') {
+    if (rest && rest[1] !== 'rpc') { for (const k of cache.keys()) if (k.includes(rest[1])) cache.delete(k); }
+    else if (!path.includes('/auth/')) cache.clear();
+    return fetch(input, init);
+  }
+  if (!rest || rest[1] === 'rpc') return fetch(input, init);
+  const h = new Headers(init.headers || {});
+  const key = `${url}|${h.get('Authorization') || ''}|${h.get('Accept') || ''}|${h.get('Prefer') || ''}|${h.get('Range') || ''}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return new Response(hit.body, { status: hit.status, headers: hit.headers });
+  const res = await fetch(input, init);
+  if (res.ok) {
+    const body = await res.clone().text();
+    cache.set(key, { at: Date.now(), body, status: res.status, headers: [...res.headers] });
+  }
+  return res;
 }
 
 function startDemo() {
@@ -121,7 +150,7 @@ export async function injuries() {
   return must(await sb.from('injuries').select('*, injury_updates(day, trend, severity, note)').order('start_day', { ascending: false }).limit(100));
 }
 export async function addInjury(inj) {
-  if (state.mode === 'demo') { demo.injuries.push({ ...inj, id: `demo-i${Date.now()}`, end_day: null, injury_updates: [] }); return; }
+  if (state.mode === 'demo') { demo.injuries.push({ end_day: null, ...inj, id: `demo-i${Date.now()}`, injury_updates: [] }); return; }
   must(await sb.from('injuries').insert(inj));
 }
 export async function updateInjury(id, fields) {
@@ -133,8 +162,8 @@ export async function deleteInjury(id) {
   must(await sb.from('injuries').delete().eq('id', id));
 }
 /** Check-in: besser / gleich / schlechter / abgeheilt */
-export async function injuryCheckin(injury, day, trend, severity) {
-  const upd = { injury_id: injury.id, day, trend, severity: severity ?? null };
+export async function injuryCheckin(injury, day, trend, severity, note = null) {
+  const upd = { injury_id: injury.id, day, trend, severity: severity ?? null, note };
   if (state.mode === 'demo') {
     injury.injury_updates = (injury.injury_updates || []).filter(u => u.day !== day).concat(upd);
     if (severity) injury.severity = severity;

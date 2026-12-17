@@ -108,7 +108,7 @@ export async function render(el, rerender) {
     });
 
     const tick = () => {
-      if (!document.body.contains(el) || !load()) { clearInterval(timer); return; }
+      if (el.dataset.gone || !load()) { clearInterval(timer); return; }
       const e = $('#elapsed', el); if (!e) { clearInterval(timer); return; }
       e.textContent = fmtClock((Date.now() - Date.parse(w.started_at)) / 1000);
       const left = Math.ceil(((w.rest_until || 0) - Date.now()) / 1000);
