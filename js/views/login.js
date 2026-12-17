@@ -1,5 +1,6 @@
 import { $ } from '../ui/dom.js';
 import * as db from '../db.js';
+import { shake } from '../ui/buttons.js';
 
 export function render(el) {
   el.innerHTML = `
@@ -20,7 +21,7 @@ export function render(el) {
     e.preventDefault();
     $('.error', el).textContent = '';
     try { await db.signIn(f.email.value.trim(), f.pw.value); location.hash = '#/heute'; location.reload(); }
-    catch (err) { $('.error', el).textContent = err.message; }
+    catch (err) { $('.error', el).textContent = err.message; shake($('button.primary', f)); }
   };
   $('[data-demo]', el).onclick = db.enterDemo;
 }

@@ -1,4 +1,4 @@
-import { esc, $, $$ } from '../ui/dom.js';
+import { esc, $, $$, toast } from '../ui/dom.js';
 import { CATEGORIES, FILTERS, CATEGORY_KEYS, DAY_STATUS, STATUS_KEYS } from '../lib/sports.js';
 import { buildDayMap, computeStats, filterCategories, weeklyVolume } from '../lib/stats.js';
 import { dayLabel, localDay, fmtDuration, fmtKm, parseDay } from '../lib/dates.js';
@@ -6,6 +6,7 @@ import { heatmapSvg, legendHtml, columnX } from '../ui/heatmap.js';
 import { sessionLine, sessionSheet, dayEntrySheet } from '../ui/forms.js';
 import * as db from '../db.js';
 import { config } from '../config.js';
+import { explainDisabled } from '../ui/buttons.js';
 
 const ui = { filter: JSON.parse(localStorage.getItem('fitness.filter') || '[]'), selected: null, year: null };
 
@@ -34,7 +35,7 @@ export async function render(el, rerender) {
     <section class="card">
       <div class="row" style="justify-content:space-between;margin-bottom:8px">
         <h2 style="margin:0">${year}</h2>
-        <div class="row"><button class="chip" data-y="-1" aria-label="Vorjahr">‹</button><button class="chip" data-y="1" aria-label="Nächstes Jahr" ${year >= +today.slice(0, 4) ? 'disabled' : ''}>›</button></div>
+        <div class="row"><button class="chip" data-y="-1" aria-label="Vorjahr">‹</button><button class="chip" data-y="1" aria-label="Nächstes Jahr" ${year >= +today.slice(0, 4) ? `aria-disabled="true" data-why="${year + 1} hat noch nicht angefangen."` : ''}>›</button></div>
       </div>
       <div class="heat-wrap" id="heatWrap">${heatmapSvg(map, { year, today, cats, selected: ui.selected })}</div>
       ${legendHtml()}
@@ -75,7 +76,8 @@ export async function render(el, rerender) {
     localStorage.setItem('fitness.filter', JSON.stringify(ui.filter));
     rerender();
   });
-  $$('[data-y]', el).forEach(b => b.onclick = () => { ui.year += +b.dataset.y; ui.selected = null; rerender(); });
+  $$('[data-y]', el).forEach(b => b.onclick = () => { if (b.getAttribute('aria-disabled') === 'true') return; ui.year += +b.dataset.y; ui.selected = null; rerender(); });
+  explainDisabled(el, toast);
   const bySession = id => sessions.find(s => String(s.id) === id);
   const bindSessions = root => $$('[data-session]', root).forEach(b => b.onclick = () => { const x = bySession(b.dataset.session); sessionSheet(x, rerender, sessions.filter(o => o.day === x.day)); });
   bindSessions(el);

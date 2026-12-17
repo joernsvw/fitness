@@ -15,6 +15,12 @@
   --num: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", sans-serif;
   --body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
   --tabbar-h: 64px;
+  /* Bewegung: rein mit ease-out, Verschieben mit ease-in-out, raus 20 % kürzer, kein Federn */
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --t-in: 240ms;
+  --t-out: 190ms;
+  --t-press: 120ms;
   color-scheme: dark;
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -85,6 +91,31 @@ main:focus { outline: none; }
 .ring .fg { stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset .5s; }
 .today .state { font-family: var(--num); font-weight: 600; font-size: 1.5rem; line-height: 1.1; }
 
+/* Wochenleiste unter dem Tagesring (wie Aktivitätsringe pro Wochentag) */
+.weekstrip { list-style: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.weekstrip .wd { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: .74rem; color: var(--muted); }
+.weekstrip i { width: 26px; height: 26px; border-radius: 50%; background: var(--empty); display: block; }
+.weekstrip .future i { background: transparent; border: 1.5px dashed var(--line); }
+.weekstrip .open i { background: transparent; border: 2px solid var(--accent-2); }
+.weekstrip .is-today span { color: var(--text); font-weight: 600; }
+.weekstrip .is-today.done i, .weekstrip .is-today.status i { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-2); }
+
+/* Recovery-Karte */
+.minis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.mini { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: .78rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.ring.xs { width: 76px; height: 76px; }
+.ring.xs circle { stroke-width: 6; }
+.ring .ringv { font-family: var(--num); font-weight: 700; font-size: 18px; fill: var(--text); }
+.recstats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.askbar { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--panel-2);
+  color: var(--muted); text-decoration: none; }
+.ask .chipset { margin-top: 10px; }
+.ask .chip { text-decoration: none; }
+.recstats b { font-size: 1.5rem; font-weight: 700; }
+.delta { display: block; font-size: .76rem; color: var(--muted); }
+.delta.up { color: var(--c-laufen); }
+.delta.down { color: var(--warn); }
+
 /* Heatmap */
 .heat-wrap { overflow-x: auto; margin: 0 -16px; padding: 0 16px 6px; scrollbar-width: thin; }
 .heat { display: block; }
@@ -135,8 +166,9 @@ dialog.sheet h2 { font-family: var(--num); font-weight: 600; font-size: 1.5rem; 
 dialog.sheet .x { background: none; border: 0; color: var(--muted); font-size: 1.6rem; line-height: 1; padding: 0 4px; }
 
 .toast { position: fixed; left: 50%; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 14px); transform: translateX(-50%) translateY(20px);
-  background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 500; opacity: 0; pointer-events: none; transition: .2s; z-index: 30; max-width: 90vw; }
-.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 500; opacity: 0; pointer-events: none; z-index: 30; max-width: 90vw;
+  transition: opacity var(--t-out) var(--ease-out), transform var(--t-out) var(--ease-out); }
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); transition-duration: var(--t-in); }
 
 .soon { border: 1px dashed var(--line); border-radius: 14px; padding: 14px; color: var(--muted); }
 .soon b { color: var(--text); }
@@ -145,7 +177,83 @@ dialog.sheet .x { background: none; border: 0; color: var(--muted); font-size: 1
 .login { max-width: 380px; margin: 8vh auto 0; }
 .login .logo { width: 72px; height: 72px; border-radius: 18px; display: block; margin-bottom: 14px; }
 
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* ---------- Bewegung ---------- */
+/* Gedrückt: auf 0,97 schrumpfen, sofort beim Drücken, weich beim Loslassen */
+.btn, .chip, .seg button, .scale button, .statusgrid button, .prompt .trend button, .tabbar a, .setrow .check, .list a, .list button.link {
+  transition: transform var(--t-press) var(--ease-out), background-color var(--t-press) var(--ease-out), border-color var(--t-press) var(--ease-out), color var(--t-press) var(--ease-out); }
+.btn:active, .chip:active, .seg button:active, .scale button:active, .statusgrid button:active, .prompt .trend button:active,
+.tabbar a:active, .setrow .check:active, .list a:active, .list button.link:active { transform: scale(.97); transition-duration: 0s; }
+.btn:disabled:active { transform: none; }
+
+/* Ansicht betreten: Karten um 30 ms versetzt, Listenzeilen danach */
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+#view.enter > * { animation: rise var(--t-in) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 30ms); }
+#view.enter .list > li { animation: rise var(--t-in) var(--ease-out) both; animation-delay: calc(60ms + var(--j, 0) * 30ms); }
+/* Details setzen sich nach: Balken wachsen versetzt von unten */
+@keyframes grow { from { transform: scaleY(0); } }
+#view.enter .bars .b i { transform-origin: 50% 100%; animation: grow 320ms var(--ease-out) both; }
+#view.enter .bars .b:nth-child(n) i { animation-delay: 120ms; }
+#view.enter .bars .b:nth-child(2) i { animation-delay: 150ms; } #view.enter .bars .b:nth-child(3) i { animation-delay: 180ms; }
+#view.enter .bars .b:nth-child(4) i { animation-delay: 210ms; } #view.enter .bars .b:nth-child(5) i { animation-delay: 240ms; }
+#view.enter .bars .b:nth-child(6) i { animation-delay: 270ms; } #view.enter .bars .b:nth-child(7) i { animation-delay: 300ms; }
+#view.enter .bars .b:nth-child(n+8) i { animation-delay: 330ms; }
+.ring .fg { transition-timing-function: var(--ease-out); }
+
+/* Ein gemeinsamer Tab-Marker, der zwischen den Tabs gleitet (ease-in-out für Bewegungen) */
+.tabbar .ind { position: absolute; top: 0; left: 0; width: 28px; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent-2);
+  transition: transform 260ms var(--ease-in-out), opacity var(--t-out) var(--ease-out); pointer-events: none; }
+
+/* Sheet: kommt von unten (wo die Auslöser sitzen), startet bei 0,95 statt 0, geht kürzer wieder raus */
+@keyframes sheet-in { from { opacity: 0; transform: translateY(24px) scale(.95); } }
+@keyframes sheet-out { to { opacity: 0; transform: translateY(16px) scale(.97); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+dialog.sheet[open] { transform-origin: 50% 100%; animation: sheet-in var(--t-in) var(--ease-out); }
+dialog.sheet[open]::backdrop { animation: fade-in var(--t-in) var(--ease-out); }
+dialog.sheet.closing { animation: sheet-out var(--t-out) var(--ease-out) forwards; }
+dialog.sheet.closing::backdrop { animation: fade-out var(--t-out) var(--ease-out) forwards; }
+
+/* Puls als Bestätigung, ohne Nachfedern */
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(163, 199, 173, .55); transform: scale(1); }
+  35% { transform: scale(1.08); } 100% { box-shadow: 0 0 0 10px rgba(163, 199, 173, 0); transform: scale(1); } }
+.pulse { animation: pulse 420ms var(--ease-out); }
+
+/* ---------- Button-Zustände ---------- */
+/* 1. Ladekreis → Haken: Text bleibt für die Breite stehen, wird nur unsichtbar */
+.btn.loading, .btn.ok { position: relative; color: transparent !important; pointer-events: none; }
+.btn.loading::after { content: ""; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; border-radius: 50%;
+  border: 2.5px solid var(--muted); border-top-color: var(--text); animation: spin .7s linear infinite; }
+.btn.primary.loading::after { border-color: rgba(17, 26, 20, .35); border-top-color: #111A14; }
+.btn.ok::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent-2); font-size: 1.2rem; font-weight: 700;
+  animation: check-in 220ms var(--ease-out); }
+.btn.primary.ok::after { color: #111A14; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes check-in { from { opacity: 0; transform: scale(.6); } }
+
+/* 2. Halten zum Bestätigen: füllt sich von links, loslassen läuft schneller zurück */
+.btn.hold { position: relative; overflow: hidden; isolation: isolate; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.btn.hold::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--warn); opacity: .28;
+  transform: scaleX(0); transform-origin: 0 50%; transition: transform 180ms var(--ease-out); }
+.btn.hold.holding::before { transform: scaleX(1); transition: transform var(--hold, 900ms) linear; }
+.btn.hold.holding { transform: none; }
+.holdhint { display: block; font-size: .72rem; font-weight: 500; opacity: .8; }
+
+/* 4. Wackeln bei Fehler (kurz, gedämpft) */
+@keyframes shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+.shake { animation: shake 320ms var(--ease-out); }
+input.shake { border-color: var(--warn); }
+
+/* 7. „Kopiert" */
+.btn.done { color: var(--accent-2); border-color: var(--accent-2); }
+
+/* 8. Grau, aber sagt warum */
+[aria-disabled="true"] { opacity: .45; cursor: help; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, ::backdrop { transition: none !important; animation: none !important; }
+  .btn:active, .chip:active, .tabbar a:active { transform: none; }
+}
 
 /* Tagesstatus-Auswahl */
 .statusgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

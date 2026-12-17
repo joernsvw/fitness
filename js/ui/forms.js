@@ -4,6 +4,7 @@ import { CATEGORIES, DAY_STATUS, STATUS_KEYS, BODY_PARTS, SIDES, SEVERITY } from
 import { dayLabel, fmtDuration, fmtKm, localDay, daysBetween } from '../lib/dates.js';
 import { setsSummary } from '../lib/strength.js';
 import * as db from '../db.js';
+import { holdToConfirm, withLoading } from './buttons.js';
 
 const statusDot = k => DAY_STATUS[k].color || 'var(--empty)';
 
@@ -83,7 +84,8 @@ export function injurySheet(injury, onDone, day = localDay(new Date())) {
     const act = (sel, fn, msg) => { const b = $(sel, el); if (b) b.onclick = async () => { await fn(); close(); toast(msg); onDone?.(); }; };
     act('[data-heal]', () => db.injuryCheckin(injury, localDay(new Date()), 'abgeheilt'), 'Gute Besserung gehabt 💪');
     act('[data-reopen]', () => db.updateInjury(injury.id, { end_day: null }), 'Wieder aktiv');
-    act('[data-del]', () => db.deleteInjury(injury.id), 'Gelöscht');
+    const idel = $('[data-del]', el);
+    if (idel) holdToConfirm(idel, async () => { await db.deleteInjury(injury.id); close(); toast('Gelöscht'); onDone?.(); });
   });
 }
 
@@ -152,16 +154,15 @@ export function sessionSheet(s, onDone, sameDay = []) {
       ${(s.sources || []).length && (s.sources || []).every(x => x === 'manual') ? '<button class="btn danger block" data-del style="margin-top:10px">Eintrag löschen</button>' : ''}
       <p class="error small"></p>`;
     const run = (btn, fn, msg) => async () => {
-      btn.disabled = true;
-      try { await fn(); close(); toast(msg); onDone?.(); }
-      catch (e) { btn.disabled = false; $('.error', el).textContent = e.message; }
+      try { await withLoading(btn, fn); close(); toast(msg); onDone?.(); }
+      catch (e) { $('.error', el).textContent = e.message; }
     };
     $$('[data-split]', el).forEach(b => b.onclick = run(b, () => db.splitSession(s, b.dataset.split), 'Getrennt'));
     $$('[data-join]', el).forEach(b => b.onclick = run(b, () => db.joinSessions(s, [others.find(o => String(o.id) === b.dataset.join)]), 'Zusammengeführt'));
     const un = $('[data-unlock]', el);
     if (un) un.onclick = run(un, () => db.unlockSession(s.id), 'Wird beim nächsten Abgleich neu zusammengeführt');
     const del = $('[data-del]', el);
-    if (del) del.onclick = run(del, () => db.deleteSession(s.id), 'Gelöscht');
+    if (del) holdToConfirm(del, run(del, () => db.deleteSession(s.id), 'Gelöscht'));
     const setsBox = $('[data-sets]', el);
     if (setsBox) Promise.all([db.setsForSession(s), db.exercises()]).then(([sets, exs]) => {
       if (!sets.length) { setsBox.innerHTML = '<p class="small muted" style="margin-top:12px">Keine Sätze geloggt. <a href="#/kraft">Kraft-Logger</a></p>'; return; }
