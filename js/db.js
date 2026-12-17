@@ -159,11 +159,20 @@ export async function latestRecovery() {
   if (state.mode === 'demo') return demo.recovery;
   return must(await sb.from('recovery_daily').select('*').order('day', { ascending: false }).limit(1))[0] || null;
 }
+const REC_COLS = 'day, recovery_score, hrv_ms, rhr, sleep_hours, sleep_performance, day_strain';
+let hasRhrSleep = true;   // Spalte rhr_sleep (eigener Ruhepuls) gibt es erst nach der Migration
 export async function recovery(from, to) {
   if (state.mode === 'demo') return demo.recoveryRows.filter(r => r.day >= from && r.day <= to);
-  return must(await sb.from('recovery_daily').select('day, recovery_score, hrv_ms, rhr, sleep_hours, sleep_performance, day_strain')
-    .gte('day', from).lte('day', to).order('day').range(0, 999));
+  const q = cols => sb.from('recovery_daily').select(cols).gte('day', from).lte('day', to).order('day').range(0, 999);
+  if (hasRhrSleep) {
+    const r = await q(`${REC_COLS}, rhr_sleep`);
+    if (!r.error) return r.data;
+    hasRhrSleep = false;
+  }
+  return must(await q(REC_COLS));
 }
+/** Verlauf für Ruhepuls/HRV-Blatt */
+export const recoveryHistory = (from, to) => recovery(from, to);
 export async function connections() {
   if (state.mode === 'demo') return [];
   return must(await sb.rpc('connection_status'));

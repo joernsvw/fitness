@@ -369,3 +369,61 @@ button.bub:active i { transform: scale(.9); }
 .wkprog { height: 6px; border-radius: 99px; background: var(--empty); overflow: hidden; margin: 8px auto 0; max-width: 180px; }
 .wkprog i { display: block; height: 100%; width: var(--p, 0%); background: var(--accent); border-radius: inherit;
   transition: width var(--t-in) var(--ease-out); }
+
+/* KPI-Kacheln als Knöpfe (Serien, Ruhetage antippbar) */
+button.kpi { border: 0; color: inherit; font: inherit; text-align: left; width: 100%; cursor: pointer; transition: transform var(--t-press) var(--ease-out); }
+button.kpi:active { transform: scale(.97); }
+
+/* Linien-Diagramm (Strava-Stil) */
+.lchart { width: 100%; height: auto; display: block; margin-top: 6px; touch-action: pan-y; }
+.lchart .g { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 3; }
+.lchart .yl, .lchart .xl { fill: var(--muted); font: 11px var(--num); }
+.lchart .l { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.lchart .l.dash { stroke-dasharray: 4 3; }
+.lchart .a { opacity: .14; }
+.lchart .d { fill: var(--panel); stroke: var(--c); stroke-width: 2; }
+.lchart .d.on { fill: var(--c); stroke: var(--text); stroke-width: 2; }
+.lchart .sel { stroke: var(--muted); stroke-width: 1; }
+.lchart .hit { fill: transparent; cursor: pointer; }
+
+/* Wochenfortschritt */
+.pstats { display: flex; gap: 18px; margin: 2px 0 0; }
+.pstats div { display: flex; flex-direction: column; }
+.pstats b { font: 600 1.5rem/1.1 var(--num); }
+.pstats span { font-size: .76rem; color: var(--muted); }
+.pick { position: relative; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 99px; padding: 4px 10px; font-size: .86rem; }
+.pick select { appearance: none; background: transparent; border: 0; color: var(--text); font: inherit; padding: 0 14px 0 0; width: auto; border-radius: 0; }
+.pick:not(.static)::after { content: '▾'; position: absolute; right: 9px; color: var(--muted); pointer-events: none; font-size: .7rem; }
+.pick option { background: var(--panel); }
+.pick .dot { width: 9px; height: 9px; border-radius: 50%; }
+.seg.compact { display: inline-flex; flex-wrap: nowrap; gap: 4px; }
+.seg.compact button { padding: 4px 10px; font-size: .78rem; border-radius: 99px; }
+.seg.compact button[aria-pressed="true"] { background: var(--panel-2); color: var(--text); border-color: var(--accent); }
+
+/* Körper-Kacheln (Ruhepuls, HRV) */
+.btiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.btile { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 6px; text-align: left; background: var(--panel-2);
+  border: 0; border-radius: 12px; padding: 10px 12px 8px; color: inherit; font: inherit; cursor: pointer; transition: transform var(--t-press) var(--ease-out); }
+.btile:active { transform: scale(.97); }
+.btile .l { grid-column: 1 / -1; font-size: .8rem; color: var(--muted); }
+.btile b { font: 700 1.9rem/1 var(--num); }
+.btile .u { font-size: .78rem; color: var(--muted); }
+.btile .own { grid-column: 1 / -1; font-size: .76rem; color: #E07A5F; }
+.btile .delta { grid-column: 1 / -1; margin: 2px 0 0; }
+.btile .bspark { grid-column: 1 / -1; width: 100%; height: 22px; margin-top: 4px; }
+
+/* Serien-Kalender und Ruhetage */
+.rcal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 8px; }
+.rcal span { font-size: .7rem; color: var(--muted); text-align: center; }
+.rcal i { font-style: normal; aspect-ratio: 1; border-radius: 7px; background: var(--empty); display: grid; place-items: center; font: 600 .72rem var(--num); color: #1d231f; }
+.rcal i.out { background: transparent; color: var(--line); }
+.list .dots { display: inline-flex; gap: 3px; min-width: 30px; }
+.list .dots i { width: 9px; height: 9px; border-radius: 50%; }
+.list .dots i.off { background: transparent; border: 1px solid var(--line); }
+.mbars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; align-items: end; height: 120px; margin: 12px 0 4px; }
+.mbars button { height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; background: none; border: 0; padding: 0; color: var(--muted); font: .7rem var(--num); }
+.mbars .stack { width: 70%; height: 80px; display: flex; flex-direction: column-reverse; border-radius: 4px; overflow: hidden; }
+.mbars .stack i { display: block; width: 100%; }
+.mbars button[aria-pressed="true"] .ml { color: var(--text); font-weight: 700; }
+.mbars button[aria-pressed="true"] .stack { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.badge .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }

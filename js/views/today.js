@@ -2,7 +2,10 @@ import { esc, $, $$, toast } from '../ui/dom.js';
 import { CATEGORIES, CATEGORY_KEYS, DAY_STATUS, STATUS_KEYS } from '../lib/sports.js';
 import { buildDayMap, computeStats } from '../lib/stats.js';
 import { addDays, dayLabel, localDay, weekStart } from '../lib/dates.js';
-import { weekStrip, weekActive, vsBaseline, recoveryZone } from '../lib/today.js';
+import { weekStrip, weekActive } from '../lib/today.js';
+import { bodyTiles, bodySheet } from '../ui/body.js';
+import { progressCard } from '../ui/progress.js';
+import { streakSheet, restSheet } from '../ui/streaks.js';
 import { loadWeek, itemLine, itemSheet } from './plan.js';
 import { dayEntrySheet, injurySheet, injuryLine, sessionLine, sessionSheet } from '../ui/forms.js';
 import * as db from '../db.js';
@@ -11,9 +14,9 @@ import { config } from '../config.js';
 export async function render(el, rerender) {
   const today = localDay(new Date());
   const year = config.year;
-  const [sessions, statuses, recovery, injuries, recRows] = await Promise.all([
-    db.sessions(`${year}-01-01`, `${year}-12-31`), db.statuses(`${year}-01-01`, `${year}-12-31`), db.latestRecovery(), db.injuries(),
-    db.recovery(addDays(today, -10), today).catch(() => [])
+  const [sessions, statuses, injuries, recRows] = await Promise.all([
+    db.sessions(`${year - 1}-01-01`, `${year}-12-31`), db.statuses(`${year - 1}-01-01`, `${year}-12-31`), db.injuries(),
+    db.recovery(addDays(today, -27), today).catch(() => [])
   ]);
   const active = injuries.filter(i => !i.end_day);
   const week = await loadWeek(weekStart(today)).catch(() => []);
@@ -46,39 +49,6 @@ export async function render(el, rerender) {
     return `<li class="wd ${x.kind}${x.isToday ? ' is-today' : ''}" title="${esc(`${dayLabel(x.day)}: ${what}`)}"><i style="${fill ? `background:${fill}` : ''}"></i><span>${x.label}</span></li>`;
   }).join('')}</ol>`;
 
-  // Recovery wie bei WHOOP: Score als Ring, darunter HRV und Ruhepuls im Vergleich zum eigenen 7-Tage-Schnitt
-  const zone = recoveryZone(recovery?.recovery_score);
-  const zoneColor = { green: CATEGORIES.laufen.color, yellow: CATEGORIES.fussball.color, red: 'var(--warn)', none: 'var(--muted)' }[zone];
-  const hrv = vsBaseline(recRows, 'hrv_ms'), rhr = vsBaseline(recRows, 'rhr');
-  const delta = (b, unit, higherIsGood) => {
-    if (!b || b.diff == null || Math.abs(b.diff) < 0.5) return b?.avg != null ? '<span class="delta">wie üblich</span>' : '';
-    const good = (b.diff > 0) === higherIsGood;
-    return `<span class="delta ${good ? 'up' : 'down'}">${b.diff > 0 ? '↑' : '↓'} ${Math.round(Math.abs(b.diff))} ${unit} ggü. Ø</span>`;
-  };
-  // Drei Ringe nebeneinander wie auf dem WHOOP-Startbildschirm: Schlaf, Recovery, Belastung
-  const mini = (val, max, color, label, txt) => {
-    const r = 30, c = 2 * Math.PI * r, frac = val == null ? 0 : Math.max(0, Math.min(1, val / max));
-    return `<div class="mini"><svg class="ring xs" viewBox="0 0 72 72" aria-hidden="true"><circle class="bg" cx="36" cy="36" r="${r}"/>
-      ${val != null ? `<circle class="fg" cx="36" cy="36" r="${r}" stroke="${color}" stroke-dasharray="${c * frac} ${c}"/>` : ''}
-      <text x="36" y="42" text-anchor="middle" class="ringv">${txt}</text></svg><span>${label}</span></div>`;
-  };
-  const score = recovery?.recovery_score, sleep = recovery?.sleep_performance, strain = recovery?.day_strain;
-  const recText = { green: 'Bereit für Belastung', yellow: 'Moderat belasten', red: 'Heute eher locker', none: '' }[zone];
-  const recoveryHtml = recovery ? `
-    <section class="card recovery">
-      <div class="row" style="justify-content:space-between;align-items:baseline"><h2 style="margin:0">Recovery</h2><span class="muted small">${dayLabel(recovery.day)} · WHOOP</span></div>
-      <div class="minis">
-        ${mini(sleep, 100, '#8FB8DE', 'Schlaf', sleep != null ? `${sleep}%` : '–')}
-        ${mini(score, 100, zoneColor, 'Recovery', score != null ? `${score}%` : '–')}
-        ${mini(strain, 21, '#5FA8E8', 'Belastung', strain != null ? Number(strain).toLocaleString('de-DE', { maximumFractionDigits: 1 }) : '–')}
-      </div>
-      ${recText ? `<p class="small" style="color:${zoneColor};font-weight:600;margin:4px 0 0;text-align:center">${recText}</p>` : ''}
-      <div class="recstats">
-        <div><b class="num">${recovery.hrv_ms ? Math.round(recovery.hrv_ms) : '–'}</b> <span class="muted small">HRV ms</span>${delta(hrv, 'ms', true)}</div>
-        <div><b class="num">${recovery.rhr ?? '–'}</b> <span class="muted small">Ruhepuls</span>${delta(rhr, 'bpm', false)}</div>
-      </div>
-    </section>` : '';
-
   // Frage an den Coach direkt von hier (wie „Ask a question" bei WHOOP)
   const asks = ['Was soll ich heute trainieren?', 'Wie war meine Woche?'];
   const coachHtml = `<section class="card ask">
@@ -99,7 +69,9 @@ export async function render(el, rerender) {
       ${stripHtml}
     </section>
 
-    ${recoveryHtml}
+    ${bodyTiles(recRows)}
+
+    <section class="card" id="weekProg"></section>
 
     ${coachHtml}
 
@@ -123,10 +95,10 @@ export async function render(el, rerender) {
     ${active.length ? `<section class="card"><h2>Verletzungen</h2><ul class="list">${active.map(i => injuryLine(i, today)).join('')}</ul></section>` : ''}
 
     <div class="kpis" style="margin-bottom:14px">
-      <div class="kpi hero alert"><div><div class="l">Ruhetage ${year}</div><div class="v">${st.rest.total}</div></div>
-        <div class="l" style="text-align:right">${STATUS_KEYS.filter(k => k !== 'nichts' && st.statusDays[k]).map(k => `${DAY_STATUS[k].label} ${st.statusDays[k]}`).join('<br>') || 'keine Ausreden 💪'}</div></div>
-      <div class="kpi"><div class="v">${st.currentStreak}</div><div class="l">Serie (Tage)</div></div>
-      <div class="kpi"><div class="v">${st.longestStreak}</div><div class="l">Längste Serie</div></div>
+      <button class="kpi hero alert" data-k="rest"><div><div class="l">Ruhetage ${year}</div><div class="v">${st.rest.total}</div></div>
+        <div class="l" style="text-align:right">${STATUS_KEYS.filter(k => k !== 'nichts' && st.statusDays[k]).map(k => `${DAY_STATUS[k].label} ${st.statusDays[k]}`).join('<br>') || 'keine Ausreden 💪'}</div></button>
+      <button class="kpi" data-k="current"><div class="v">${st.currentStreak}</div><div class="l">Serie (Tage) ›</div></button>
+      <button class="kpi" data-k="longest"><div class="v">${st.longestStreak}</div><div class="l">Längste Serie ›</div></button>
       <div class="kpi"><div class="v">${st.active}</div><div class="l">Aktive Tage</div></div>
     </div>`;
 
@@ -137,6 +109,14 @@ export async function render(el, rerender) {
     injury: () => injurySheet(null, rerender, today)
   };
   $$('[data-a]', el).forEach(b => b.onclick = actions[b.dataset.a]);
+  progressCard($('#weekProg', el), sessions, { id: 'heute', title: 'Fortschritt', today, options: ['laufen', 'kraft', 'fussball', 'rad', 'schwimmen'] });
+  $$('[data-body]', el).forEach(b => b.onclick = () => bodySheet(b.dataset.body, today, db.recoveryHistory));
+  const kpi = {
+    rest: () => restSheet(map, { year, today }),
+    current: () => streakSheet('current', map, { from: `${year - 1}-01-01`, to: today, today }),
+    longest: () => streakSheet('longest', map, { from: `${year}-01-01`, to: today, today })
+  };
+  $$('[data-k]', el).forEach(b => b.onclick = kpi[b.dataset.k]);
   $$('[data-injury]', el).forEach(b => b.onclick = () => injurySheet(injuries.find(i => String(i.id) === b.dataset.injury), rerender));
   $$('[data-session]', el).forEach(b => b.onclick = () => sessionSheet(todays.find(s => String(s.id) === b.dataset.session), rerender, todays));
   $$('[data-item]', el).forEach(b => b.onclick = () => itemSheet(planned.find(i => i.key === b.dataset.item), rerender));
