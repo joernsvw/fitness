@@ -91,6 +91,27 @@ main:focus { outline: none; }
 .ring .fg { stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dashoffset .5s; }
 .today .state { font-family: var(--num); font-weight: 600; font-size: 1.5rem; line-height: 1.1; }
 
+/* Wochenleiste unter dem Tagesring (wie Aktivitätsringe pro Wochentag) */
+.weekstrip { list-style: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.weekstrip .wd { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: .74rem; color: var(--muted); }
+.weekstrip i { width: 26px; height: 26px; border-radius: 50%; background: var(--empty); display: block; }
+.weekstrip .future i { background: transparent; border: 1.5px dashed var(--line); }
+.weekstrip .open i { background: transparent; border: 2px solid var(--accent-2); }
+.weekstrip .is-today span { color: var(--text); font-weight: 600; }
+.weekstrip .is-today.done i, .weekstrip .is-today.status i { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-2); }
+
+/* Recovery-Karte */
+.recovery { display: flex; gap: 14px; align-items: center; }
+.ring.sm { width: 80px; height: 80px; }
+.ring.sm circle { stroke-width: 8; }
+.ring .ringv { font-family: var(--num); font-weight: 700; font-size: 19px; }
+.recmain { flex: 1; min-width: 0; }
+.recstats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.recstats b { font-size: 1.5rem; font-weight: 700; }
+.delta { display: block; font-size: .76rem; color: var(--muted); }
+.delta.up { color: var(--c-laufen); }
+.delta.down { color: var(--warn); }
+
 /* Heatmap */
 .heat-wrap { overflow-x: auto; margin: 0 -16px; padding: 0 16px 6px; scrollbar-width: thin; }
 .heat { display: block; }
