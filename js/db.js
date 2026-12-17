@@ -159,6 +159,11 @@ export async function latestRecovery() {
   if (state.mode === 'demo') return demo.recovery;
   return must(await sb.from('recovery_daily').select('*').order('day', { ascending: false }).limit(1))[0] || null;
 }
+export async function recovery(from, to) {
+  if (state.mode === 'demo') return demo.recoveryRows.filter(r => r.day >= from && r.day <= to);
+  return must(await sb.from('recovery_daily').select('day, recovery_score, hrv_ms, rhr, sleep_hours, sleep_performance, day_strain')
+    .gte('day', from).lte('day', to).order('day').range(0, 999));
+}
 export async function connections() {
   if (state.mode === 'demo') return [];
   return must(await sb.rpc('connection_status'));

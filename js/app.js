@@ -10,7 +10,8 @@ const VIEWS = {
   mehr: { title: 'Mehr', load: () => import('./views/more.js') },
   kraft: { title: 'Krafttraining', tab: 'heute', load: () => import('./views/kraft.js') },
   fortschritt: { title: 'Kraft-Fortschritt', tab: 'mehr', load: () => import('./views/fortschritt.js') },
-  rolle: { title: 'Rolle', tab: 'heute', load: () => import('./views/rolle.js') }
+  rolle: { title: 'Rolle', tab: 'heute', load: () => import('./views/rolle.js') },
+  trends: { title: 'Trends', tab: 'mehr', load: () => import('./views/trends.js') }
 };
 
 async function route() {

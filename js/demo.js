@@ -62,7 +62,16 @@ export function demoData(year, today) {
     });
   });
 
-  return { strength: { exercises, templates, sets }, sessions, statuses, journal, injuries, recovery: { day: today, recovery_score: 64, hrv_ms: 71, rhr: 49 } };
+  // Recovery-Verlauf (WHOOP-ähnlich), letzter Tag = heute wie bisher
+  const recoveryRows = [];
+  for (let i = 119; i >= 0; i--) {
+    const day = addDays(today, -i), wave = Math.sin(i / 9);
+    recoveryRows.push({ day, recovery_score: Math.round(60 + wave * 15 + (r() - 0.5) * 25), hrv_ms: Math.round(70 + wave * 8 + (r() - 0.5) * 14),
+      rhr: Math.round(49 - wave * 2 + (r() - 0.5) * 4), sleep_hours: +(7.2 + (r() - 0.5) * 1.6).toFixed(1) });
+  }
+  Object.assign(recoveryRows.at(-1), { recovery_score: 64, hrv_ms: 71, rhr: 49 });
+
+  return { strength: { exercises, templates, sets }, sessions, statuses, journal, injuries, recovery: recoveryRows.at(-1), recoveryRows };
 }
 
 export const demoToday = () => localDay(new Date());
