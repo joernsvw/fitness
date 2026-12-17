@@ -420,10 +420,19 @@ button.kpi:active { transform: scale(.97); }
 .btile .bspark { grid-column: 1 / -1; width: 100%; height: 22px; margin-top: 4px; }
 
 /* Serien-Kalender und Ruhetage */
-.rcal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 8px; }
-.rcal span { font-size: .7rem; color: var(--muted); text-align: center; }
-.rcal i { font-style: normal; aspect-ratio: 1; border-radius: 7px; background: var(--empty); display: grid; place-items: center; font: 600 .72rem var(--num); color: #1d231f; }
-.rcal i.out { background: transparent; color: var(--line); }
+.rmonth { margin-top: 12px; }
+.rmonth h4 { margin: 0 0 6px; font: 600 1rem var(--num); color: var(--text); }
+.rcal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.rcal span { font-size: .68rem; color: var(--muted); text-align: center; }
+.rcal button { width: 100%; max-width: 36px; justify-self: center; aspect-ratio: 1; border-radius: 50%; border: 0; padding: 0; background: var(--empty); display: grid; place-items: center; font: 600 .8rem var(--num); color: #1d231f; cursor: pointer; transition: transform var(--t-press) var(--ease-out); }
+.rcal button.out { background: transparent; color: var(--muted); }
+.rcal button.other { opacity: .35; color: #1d231f; }
+.rcal button:active { transform: scale(.9); }
+.rcal button.sel { outline: 2px solid var(--text); outline-offset: 2px; }
+.cdinfo { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 12px; background: var(--panel-2); border-radius: 12px; }
+.cdinfo .main { flex: 1; min-width: 0; }
+.cdinfo .t { font-weight: 600; }
+.cdinfo .m { font-size: .82rem; color: var(--muted); }
 .list .dots { display: inline-flex; gap: 3px; min-width: 30px; }
 .list .dots i { width: 9px; height: 9px; border-radius: 50%; }
 .list .dots i.off { background: transparent; border: 1px solid var(--line); }
@@ -488,3 +497,7 @@ button.today.tap:active { transform: scale(.98); background: var(--panel-2); }
 @keyframes slidein-l { from { opacity: 0; transform: translateX(24px); } }
 @keyframes slidein-r { from { opacity: 0; transform: translateX(-24px); } }
 @media (prefers-reduced-motion: reduce) { .dayhead.slide-l > *, .dayhead.slide-r > * { animation: none; } }
+
+/* Plan: heutiger Tag hervorgehoben, vergangene leicht gedimmt */
+.pday.is-today { box-shadow: inset 0 0 0 2px var(--accent-2); }
+.pday.is-past { opacity: .7; }

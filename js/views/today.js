@@ -89,12 +89,6 @@ export async function render(el, rerender) {
   el.innerHTML = `
     <section class="card dayhead" id="dayHead">${headHtml(selDay)}</section>
 
-    ${bodyTiles(recRows, garminRows, today)}
-
-    <section class="card" id="weekProg"></section>
-
-    ${coachHtml}
-
     <section class="card" id="dayDone" ${doneHtml(selDay) ? '' : 'hidden'}>${doneHtml(selDay)}</section>
 
     <section class="card">
@@ -103,22 +97,28 @@ export async function render(el, rerender) {
       ${planWarn.map(w => `<p class="small" style="color:var(--warn);margin:6px 0 0">⚠ ${esc(w)}</p>`).join('')}
     </section>
 
-    <section class="card">
-      <div class="actions">
-        <button class="btn" data-a="rolle"><span class="ic" style="background:${CATEGORIES.rad.color}"></span>Rolle starten</button>
-        <button class="btn" data-a="injury"><span class="ic" style="background:var(--warn)"></span>Verletzung melden</button>
-      </div>
-    </section>
-
-    ${active.length ? `<section class="card"><h2>Verletzungen</h2><ul class="list">${active.map(i => injuryLine(i, today)).join('')}</ul></section>` : ''}
-
     <div class="kpis" style="margin-bottom:14px">
       <button class="kpi hero alert" data-k="rest"><div><div class="l">Ruhetage ${year}</div><div class="v">${st.rest.total}</div></div>
         <div class="l" style="text-align:right">${STATUS_KEYS.filter(k => k !== 'nichts' && st.statusDays[k]).map(k => `${DAY_STATUS[k].label} ${st.statusDays[k]}`).join('<br>') || 'keine Ausreden 💪'}</div></button>
       <button class="kpi" data-k="current"><div class="v">${st.currentStreak}</div><div class="l">Serie (Tage) ›</div></button>
       <button class="kpi" data-k="longest"><div class="v">${st.longestStreak}</div><div class="l">Längste Serie ›</div></button>
       <div class="kpi"><div class="v">${st.active}</div><div class="l">Aktive Tage</div></div>
-    </div>`;
+    </div>
+
+    ${bodyTiles(recRows, garminRows, today)}
+
+    ${active.length ? `<section class="card"><h2>Verletzungen</h2><ul class="list">${active.map(i => injuryLine(i, today)).join('')}</ul></section>` : ''}
+
+    <section class="card" id="weekProg"></section>
+
+    ${coachHtml}
+
+    <section class="card">
+      <div class="actions">
+        <button class="btn" data-a="rolle"><span class="ic" style="background:${CATEGORIES.rad.color}"></span>Rolle starten</button>
+        <button class="btn" data-a="injury"><span class="ic" style="background:var(--warn)"></span>Verletzung melden</button>
+      </div>
+    </section>`;
 
   const actions = {
     rolle: () => { location.hash = '#/rolle'; },
