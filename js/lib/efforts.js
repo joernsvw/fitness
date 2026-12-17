@@ -71,3 +71,32 @@ export function topEfforts(rows, name, { year, limit = 5 } = {}) {
     .sort((a, b) => a.elapsed_s - b.elapsed_s || String(a.start_at).localeCompare(String(b.start_at)))
     .slice(0, limit);
 }
+
+/** Strecke je Strava-Name in Metern */
+export const EFFORT_DIST = {
+  '400m': 400, '1/2 mile': 804.67, '1k': 1000, '1 mile': 1609.34, '2 mile': 3218.69, '5k': 5000, '10k': 10000,
+  '15k': 15000, '10 mile': 16093.4, '20k': 20000, 'Half-Marathon': 21097.5, 'Marathon': 42195
+};
+
+/**
+ * Prognose nach Riegel (t2 = t1 · (d2/d1)^1,06) aus den Bestleistungen der letzten `days` Tage.
+ * Grundlage sind nur Strecken ab 1 Meile und mindestens einem Fünftel der Zielstrecke; die schnellste Hochrechnung zählt.
+ * @returns {{ target: string, seconds: number, from: { name: string, elapsed_s: number, start_at: string } }[]}
+ */
+export function predictRaces(rows, { now = new Date(), days = 180, targets = ['5k', '10k', 'Half-Marathon', 'Marathon'] } = {}) {
+  const since = now.getTime() - days * 86400000;
+  const recent = rows.filter(r => EFFORT_DIST[r.name] >= 1609 && Number(r.elapsed_s) > 0 && Date.parse(r.start_at) >= since && Date.parse(r.start_at) <= now.getTime());
+  const out = [];
+  for (const target of targets) {
+    const d2 = EFFORT_DIST[target];
+    let best = null;
+    for (const r of recent) {
+      const d1 = EFFORT_DIST[r.name];
+      if (d1 < d2 / 5) continue;
+      const seconds = Math.round(r.elapsed_s * Math.pow(d2 / d1, 1.06));
+      if (!best || seconds < best.seconds) best = { target, seconds, from: { name: r.name, elapsed_s: r.elapsed_s, start_at: r.start_at } };
+    }
+    if (best) out.push(best);
+  }
+  return out;
+}

@@ -8,7 +8,7 @@ import { admin, env, handle, json, requireUser, HttpError } from '../_shared/env
 import { localDay, addDays, weekStart, weekday } from '../_shared/lib/dates.js';
 import { buildWeek, weekForPrompt } from '../_shared/lib/plan.js';
 import { exerciseHistory, records } from '../_shared/lib/strength.js';
-import { EFFORT_NAMES, effortName, fmtEffort, topEfforts } from '../_shared/lib/efforts.js';
+import { EFFORT_NAMES, effortName, fmtEffort, topEfforts, predictRaces } from '../_shared/lib/efforts.js';
 import { compactDetail, compactStats, compactListItem } from '../_shared/lib/stravaDetail.js';
 import { stravaApi, stravaToken, saveBestEfforts } from '../_shared/strava.ts';
 
@@ -148,6 +148,11 @@ const TOOLS: Anthropic.Tool[] = [
     }
   },
   {
+    name: 'prognose',
+    description: 'Hochgerechnete Wettkampfzeiten (5 km, 10 km, Halbmarathon, Marathon) nach Riegel aus den Strava-Bestleistungen der letzten 6 Monate, mit der Bestleistung, auf der sie beruhen. Für Zielzeiten und Trainingstempo.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
     name: 'strava_suchen',
     description: 'Strava-Aktivitäten suchen (gespeicherte Liste): ID, Start, Name, Sportart, km, Zeit, Tempo, Puls, Höhenmeter. Neueste zuerst. Die ID nutzt du für strava_details.',
     input_schema: {
@@ -198,6 +203,7 @@ async function runTool(db: SupabaseClient, u: string, name: string, input: Row):
     case 'jahresstatistik': return yearStats(db, u, Number(input.jahr) || new Date().getFullYear());
     case 'verletzungen': return injuries(db, u);
     case 'bestzeiten': return bests(db, u, input);
+    case 'prognose': return prognosis(db, u);
     case 'strava_suchen': return stravaSearch(db, u, input);
     case 'plan_abfragen': {
       const d = typeof input.woche === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.woche) ? input.woche : localDay(new Date());
@@ -207,6 +213,18 @@ async function runTool(db: SupabaseClient, u: string, name: string, input: Row):
     case 'strava_statistik': return stravaStats(db, u);
     default: throw new Error(`Unbekanntes Werkzeug ${name}`);
   }
+}
+
+async function prognosis(db: SupabaseClient, u: string) {
+  const since = new Date(Date.now() - 183 * 86400000).toISOString();
+  const { data, error } = await db.from('best_efforts').select('name, elapsed_s, start_at').eq('user_id', u).gte('start_at', since).limit(5000);
+  if (error) throw error;
+  const preds = predictRaces((data || []) as { name: string; elapsed_s: number; start_at: string }[]);
+  if (!preds.length) return { prognosen: [], hinweis: 'Keine Bestleistungen aus den letzten 6 Monaten, deshalb keine Prognose. Nenne keine Zahl.' };
+  return {
+    prognosen: preds.map(p => ({ distanz: p.target, zeit: fmtEffort(p.seconds), sekunden: p.seconds, grundlage: `${p.from.name} in ${fmtEffort(p.from.elapsed_s)} am ${localDay(new Date(p.from.start_at))}` })),
+    hinweis: 'Riegel-Formel, für Halbmarathon/Marathon ohne lange Läufe eher optimistisch.'
+  };
 }
 
 async function bests(db: SupabaseClient, u: string, input: Row) {

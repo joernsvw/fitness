@@ -46,3 +46,21 @@ test('Formatierung und Bestenliste', () => {
   assert.deepEqual(topEfforts(rows, '5k', { year: 2025 }).map(r => r.elapsed_s), [1150]);
   assert.deepEqual(topEfforts(rows, '5k', { limit: 1 }).map(r => r.elapsed_s), [1088]);
 });
+
+test('Prognose nach Riegel aus aktuellen Bestleistungen', async () => {
+  const { predictRaces } = await import('../js/lib/efforts.js');
+  const now = new Date('2027-03-01T12:00:00Z');
+  const rows = [
+    { name: '5k', elapsed_s: 1200, start_at: '2027-02-10T10:00:00Z' },
+    { name: '10k', elapsed_s: 2600, start_at: '2027-01-10T10:00:00Z' },
+    { name: '1k', elapsed_s: 180, start_at: '2027-02-20T10:00:00Z' },        // zu kurz, zählt nicht
+    { name: '5k', elapsed_s: 1000, start_at: '2026-05-01T10:00:00Z' }       // zu alt
+  ];
+  const p = Object.fromEntries(predictRaces(rows, { now }).map(x => [x.target, x]));
+  assert.equal(p['5k'].seconds, 1200, 'echte 5 km schlagen die Hochrechnung aus 10 km');
+  assert.equal(p['5k'].from.name, '5k');
+  assert.equal(p['10k'].seconds, Math.min(2600, Math.round(1200 * 2 ** 1.06)));
+  assert.equal(p['Half-Marathon'].seconds, Math.round(1200 * (21097.5 / 5000) ** 1.06));
+  assert.equal(p['Marathon'].from.name, '10k', '5 km sind zu kurz für den Marathon (unter einem Fünftel)');
+  assert.deepEqual(predictRaces([], { now }), []);
+});

@@ -33,7 +33,7 @@ export async function render(el, rerender) {
     <section class="card">
       <h2>Bereiche</h2>
       <ul class="list">
-        <li><a href="#/fortschritt"><span class="main"><div class="t">Kraft-Fortschritt</div><div class="m">1RM, Sätze je Muskelgruppe, Bestwerte</div></span><span class="r">›</span></a></li>
+        <li><a href="#/fortschritt"><span class="main"><div class="t">Leistung</div><div class="m">Laufbestzeiten, Prognose, Kraft (1RM, Sätze)</div></span><span class="r">›</span></a></li>
         <li><a href="#/rolle"><span class="main"><div class="t">Rolle</div><div class="m">Rollentraining aufzeichnen, Upload zu Strava</div></span><span class="r">›</span></a></li>
         <li><a href="#/trends"><span class="main"><div class="t">Trends</div><div class="m">Erholung, Belastung, Umfang, Vorjahresvergleich</div></span><span class="r">›</span></a></li>
         <li><span class="main"><div class="t">Coach-Kosten</div><div class="m" data-spend>…</div></span></li>
@@ -66,7 +66,7 @@ export async function render(el, rerender) {
       <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
       <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
     </section>
-    <p class="muted small" style="text-align:center">Fitness · Version 0.11</p>`;
+    <p class="muted small" style="text-align:center">Fitness · Version 0.12</p>`;
   db.coachSpend().then(sp => { const m = $('[data-spend]', el); if (m) m.innerHTML = `${sp.month_usd.toFixed(2)} $ diesen Monat · Warnung ab ${sp.limit} $${sp.warn ? ' <span class="error">überschritten</span>' : ''}`; })
     .catch(() => { const m = $('[data-spend]', el); if (m) m.textContent = 'Coach noch nicht eingerichtet'; });
   const busy = (b, txt) => { b.disabled = true; b.textContent = txt; };
