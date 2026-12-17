@@ -49,7 +49,7 @@ GitHub-Secret `ANTHROPIC_API_KEY`, danach Deploy-Workflow laufen lassen.
 4. GitHub-Secrets: `GOOGLE_SERVICE_ACCOUNT` = kompletter Inhalt der JSON-Datei, `GOOGLE_SHEET_ID` = ID aus der Sheet-URL. Deploy-Workflow laufen lassen, JSON-Datei danach löschen.
 5. In der App **Mehr → Google-Sheet-Backup → Jetzt**: legt „Sport 2027" als Kopie von „Sport 2026" an (Formeln, Dropdowns, Farben bleiben), stellt die Daten auf 2027 um und füllt alle Tage bis heute. Danach läuft das Backup jede Nacht. Tabs vor 2027 werden nie beschrieben.
 
-Distanz und Zeit stehen als Formel wie von Hand getippt (`=Laufen+Rad+Schwimmen+Fußball`), weil die Monatssummen die Formeln auswerten. Mehrere Sportarten an einem Tag ergeben „Kombination", nur Kraft „anderer Sport". Ruhetag/Ausgebucht → „Nix", Krank → „Krank", Kater/Daydrinking → „Kater".
+Distanz und Zeit stehen als Formel wie von Hand getippt (`=Laufen+Rad+Schwimmen+Fußball`), weil die Monatssummen die Formeln auswerten. Mehrere Sportarten an einem Tag ergeben „Kombination"; Kraft ist dabei der 5. Teil der Zeit-Formel (`=TIME(Lauf)+TIME(Rad)+TIME(Schwimm)+TIME(Fußball)+TIME(Kraft)`), die Distanz bleibt 4-teilig. Nur Kraft → „Kraft", Sonstiges → „anderer Sport". Ruhetag/Ausgebucht → „Nix", Krank → „Krank", Kater/Daydrinking → „Kater".
 
 ## Aufbau
 

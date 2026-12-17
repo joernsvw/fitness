@@ -23,11 +23,14 @@ test('Tätigkeit, Distanz und Zeit pro Tag', () => {
     { day: '2027-01-02', category: 'laufen', distance_m: 9990, duration_s: 3000 },
     { day: '2027-01-02', category: 'kraft', duration_s: 1800 },
     { day: '2027-01-03', category: 'kraft', duration_s: 1800 },
-    { day: '2027-01-04', category: 'schwimmen', distance_m: 1700, duration_s: 2949 }
+    { day: '2027-01-04', category: 'schwimmen', distance_m: 1700, duration_s: 2949 },
+    { day: '2027-01-07', category: 'sonstiges', duration_s: 2700 }
   ], [{ day: '2027-01-05', status: 'kater' }, { day: '2027-01-06', status: 'ausgebucht' }]);
   assert.deepEqual(dayCells(map.get('2027-01-01')), ['Kombination', '=6,05+0+0+6,94', '=TIME(0;35;52)+TIME(0;0;0)+TIME(0;0;0)+TIME(1;30;0)']);
-  assert.deepEqual(dayCells(map.get('2027-01-02')).slice(0, 2), ['Laufen', '=9,99+0+0+0']);
-  assert.deepEqual(dayCells(map.get('2027-01-03')), ['anderer Sport', '', '=TIME(0;30;0)']);
+  // Kraft als 5. Teil der Kombination (nur in der Zeit)
+  assert.deepEqual(dayCells(map.get('2027-01-02')), ['Kombination', '=9,99+0+0+0', '=TIME(0;50;0)+TIME(0;0;0)+TIME(0;0;0)+TIME(0;0;0)+TIME(0;30;0)']);
+  assert.deepEqual(dayCells(map.get('2027-01-03')), ['Kraft', '', '=TIME(0;30;0)']);
+  assert.deepEqual(dayCells(map.get('2027-01-07')), ['anderer Sport', '', '=TIME(0;45;0)']);
   assert.equal(dayCells(map.get('2027-01-04'))[0], 'Schwimmen');
   assert.deepEqual(dayCells(map.get('2027-01-05')), ['Kater', '', '']);
   assert.deepEqual(dayCells(map.get('2027-01-06')), ['Nix', '', '']);
