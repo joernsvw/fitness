@@ -20,3 +20,6 @@ verify_jwt = false
 
 [functions.sheet-backup]
 verify_jwt = false
+
+[functions.push]
+verify_jwt = false

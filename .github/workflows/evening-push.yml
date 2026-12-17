@@ -1,0 +1,25 @@
+name: Abend-Erinnerung
+# Ruft um 19 und 20 Uhr UTC die Funktion „push" auf; sie sendet nur, wenn es in Berlin 21 Uhr ist
+# (Winter- und Sommerzeit) und heute noch nichts eingetragen ist.
+on:
+  schedule:
+    - cron: '0 19,20 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Jetzt senden (Uhrzeit ignorieren)'
+        type: boolean
+        default: false
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Erinnerung senden
+        env:
+          APP_SECRET: ${{ secrets.APP_SECRET }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          if [ -z "$APP_SECRET" ]; then echo "::error::GitHub-Secret APP_SECRET fehlt"; exit 1; fi
+          hash=$(printf %s "$APP_SECRET" | sha256sum | cut -d' ' -f1)
+          curl -sS --fail-with-body -X POST "https://gipkeigytjuoodhjcuyr.supabase.co/functions/v1/push" \
+            -H "Content-Type: application/json" -H "x-app-secret-sha256: $hash" -d "{\"job\":\"abend\",\"force\":$FORCE}"
