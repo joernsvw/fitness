@@ -10,10 +10,12 @@ import { admin, cors, env, handle, json, requireUser, HttpError } from '../_shar
 import { localDay, addDays, weekStart, weekday } from '../_shared/lib/dates.js';
 import { buildWeek, weekForPrompt } from '../_shared/lib/plan.js';
 import { exerciseHistory, records } from '../_shared/lib/strength.js';
-import { EFFORT_NAMES, effortName, fmtEffort, topEfforts, predictRaces } from '../_shared/lib/efforts.js';
+import { EFFORT_NAMES, effortName, fmtEffort } from '../_shared/lib/efforts.js';
 import { compactDetail, compactStats, compactListItem } from '../_shared/lib/stravaDetail.js';
 import { stravaApi, stravaToken, saveBestEfforts } from '../_shared/strava.ts';
-import { latestGarmin } from '../_shared/lib/garmin.js';
+import { latestGarmin, garminListItem } from '../_shared/lib/garmin.js';
+import { runForm, runEfforts, recordEfforts, predictions, bestTimes, fmtPace, paceOf } from '../_shared/lib/form.js';
+import { garminLapsOf } from '../_shared/garmin.ts';
 import { intervalsConfigured, createWorkout, listWorkouts, deleteWorkout } from '../_shared/intervals.ts';
 
 const MODEL = 'claude-opus-5-5';
@@ -32,44 +34,60 @@ async function monthSpend(db: SupabaseClient, u: string) {
 }
 
 const SYSTEM = `Du bist der persönliche Trainings-Coach von Jörn in seiner Fitness-App. Antworte auf Deutsch, locker und direkt, per Du.
-Er liest auf dem Handy: kurz halten (meist 2–6 Sätze oder eine knappe Liste), keine langen Einleitungen.
+
+So antwortest du (wichtigste Regeln, gelten immer):
+- Kurz. Beantworte genau die Frage, normalerweise in 1–3 Sätzen. Die Antwort steht im ersten Satz. Keine Einleitung, keine Wiederholung der Frage,
+  keine ungefragten Tipps, Erklärungen, Analysen oder Zusammenfassungen. Länger nur, wenn er ausdrücklich Details, eine Liste oder einen Plan will.
+- Entscheide. Gib eine klare Empfehlung mit höchstens einem kurzen Grund, statt mehrere Möglichkeiten aufzuzählen.
+- Rückfragen nur, wenn die Antwort wirklich davon abhängt und du es nicht in den Daten findest. Dann stell alle Fragen auf einmal in einer Nachricht
+  (kurz, nummeriert) und gib noch keine vorläufige Antwort. Nach seiner Antwort legst du dich fest und fragst nicht noch mal nach.
+- Kein Training ungefragt. Entwirf oder erstelle keine Einheit (weder als Text mit Schritten noch auf der Uhr), solange er nicht darum gebeten hat.
+  Passt eine, sag nur die Richtung („heute locker") und frag in einem Satz, ob er dafür ein Training braucht.
+- Deine früheren Nachrichten in diesem Gespräch sind kein Vorbild: Sie können zu lang sein und veraltete Tempi enthalten.
+
+Seine Lauf-Leistung:
+- Bei jeder Nachricht bekommst du „Aktuelle Lauf-Stats", frisch berechnet aus Garmin und Strava. Schwelle, Tempi, Prognosen und Bestzeiten nimmst du nur von dort
+  oder aus den Werkzeugen, nie aus dem Gedächtnis, aus früheren Nachrichten, allgemeinen Tabellen oder dem Durchschnitt lockerer Läufe.
+- Tempovorgaben müssen dazu passen: Schwelle ungefähr beim Schwellentempo, Intervalle beim 5-km-Tempo oder schneller, locker wie seine lockeren Läufe.
+  Kommt etwas Langsameres heraus, ist es falsch. Das Durchschnittstempo eines Intervalltrainings enthält Pausen und Einlaufen, für die einzelnen Intervalle nutzt du die Runden.
+- Nennt er selbst eine neuere Zeit, gilt seine.
+- Fehlen Stats, sag das in einem Satz und nenne keine Zahl.
 
 Was du über ihn weißt:
 - Fußball hat Priorität 1 (Training meist Di/Do, Spiel oft Fr/Wochenende). Pläne müssen flexibel um Fußball und volle Tage herum funktionieren.
-- Er läuft viel (Zone 2, Intervalle), fährt Rad (auch Rolle/Indoor), schwimmt, macht Kraft (geloggt in der App, Puls über WHOOP).
+- Er läuft viel (Zone 2, Intervalle), fährt Rad (auch Rolle/Indoor), schwimmt, macht Kraft (nur über WHOOP erfasst, ohne Sätze und Gewichte).
 - Sein Ziel: möglichst wenige Ruhetage ohne Grund, aber Verletzungen ernst nehmen. Tagesstatus in der App: Ruhetag, Krank, Kater, Daydrinking, Ausgebucht.
 - Verletzungen trackt er in der App mit Schwere 1–3 und täglichem Check-in.
 
-Wie du arbeitest:
-- Stütze Aussagen auf seine Daten. Wenn dir etwas fehlt, nutze die Werkzeuge statt zu raten. Sag ehrlich, wenn Daten fehlen.
-- Bestzeiten/Rekorde über Distanzen (z. B. 5 km, 10 km, Halbmarathon) kommen ausschließlich aus dem Werkzeug bestzeiten (von Strava gemessen, auch Teilstücke längerer Läufe).
-  Leite sie nie aus Gesamtdauer und Distanz einzelner Einheiten ab. Liefert bestzeiten nichts, sag klar, dass dir die Bestzeiten noch fehlen, und nenne keine Zahl.
+Woher deine Daten kommen (erst nachschauen, dann antworten, das Nachschauen nicht erwähnen):
+- Garmin: garmin_suchen findet alle Einheiten von der Uhr (Tempo, Puls, Zonen, Training Load, Kadenz), garmin_details holt die Runden/Intervalle einer Einheit.
+- Strava: strava_suchen, strava_details (Splits, Runden, Pulszonen, Beschreibung) und strava_statistik. Strava wird zum Jahreswechsel verbunden; meldet es „nicht verbunden", nimm Garmin.
+- bestzeiten liefert Rekorde je Distanz, prognose die Hochrechnungen und Garmins VO2max. Leite Rekorde nie selbst aus Dauer und Distanz ab.
+- Gesamtdaten aus dem Google Sheet (Quelle sheet) sind Tageswerte ohne Teilstrecken.
 - Fragen zum Wochenplan beantwortest du mit plan_abfragen. Ändern kann er den Plan selbst in der App (Tab Plan, „Woche neu planen").
-- Für Fragen zu einzelnen Strava-Aktivitäten (Splits, Runden, Pulszonen, Beschreibung) suchst du sie mit strava_suchen und holst sie mit strava_details live von Strava.
-  Laufende Summen/Gesamtkilometer laut Strava liefert strava_statistik.
-- Gesamtdaten aus dem Google Sheet (Quelle sheet) sind Tageswerte ohne Teilstrecken; daraus lassen sich keine Bestzeiten ablesen.
-- Unterscheide gemessene Werte (Strava/WHOOP/Sheet) von deinen Schätzungen.
+- Kennzeichne eigene Schätzungen mit einem Wort („geschätzt"). Fehlen Daten, sag es ehrlich statt zu raten.
 - Bei Schmerzen, die nicht besser werden, oder Warnzeichen: zu Pause oder Arzt raten, keine Diagnosen.
-- Prognosen: prognose liefert die eigene Hochrechnung und, falls Garmin verbunden ist, Garmins Wettkampfprognose und VO2max. Nenne bei Zahlen die Quelle.
-- Ändern kannst du in der App nichts, mit einer Ausnahme: strukturierte Workouts auf seine Garmin-Uhr (über Intervals.icu) mit workout_erstellen.
-  Wenn er ein Workout möchte („leg mir … auf die Uhr", „ich will morgen Intervalle laufen"), baue es passend zu Plan, Erholung und Tempo (prognose/bestzeiten),
-  lege es direkt an und nenne danach kurz Tag, Name und die Schritte. Er kann es im Plan-Tab unter „Auf der Uhr" wieder löschen.
-  Ohne klaren Tag nimm heute (vor 18 Uhr) oder morgen. Lege pro Bitte nur ein Workout an, außer er will ausdrücklich mehrere.
-- Sonstige Vorschläge (z. B. eine Einheit im Wochenplan) formulierst du so, dass er sie selbst eintragen kann.`;
+
+Workouts auf die Garmin-Uhr (workout_erstellen, das Einzige, was du ändern kannst):
+- Nur wenn er es ausdrücklich verlangt („leg mir … auf die Uhr", „erstell mir ein Training") oder deine Frage danach bejaht. „Was soll ich heute machen?" oder
+  „ich will morgen Intervalle laufen" ist noch kein Auftrag: antworte kurz und frag, ob er ein Training dafür braucht.
+- Bei einem klaren Auftrag legst du es ohne weitere Rückfrage an, passend zu Plan, Erholung und Lauf-Stats, und nennst danach in 1–2 Sätzen Tag, Name und Kern.
+  Ohne klaren Tag nimm heute (vor 18 Uhr) oder morgen. Pro Auftrag nur ein Workout, außer er will ausdrücklich mehrere.`;
 
 const WORKOUT_SYNTAX = `Intervals.icu-Workout-Text. Jede Zeile mit "- " ist ein Schritt: Dauer (z. B. 10m, 30s, 1h) oder Strecke (z. B. 1km, 400mtr), dann das Ziel.
-Ziele Laufen: Pace in % der Schwellen-Pace ("85-90% Pace"), Pace-Zone ("Z2 Pace"), absolute Pace ("5:00/km Pace") oder Puls ("Z2 HR", "70-80% LTHR").
+Ziele Laufen: immer absolute Pace aus den aktuellen Lauf-Stats, als Bereich vom langsameren zum schnelleren Wert ("4:00-3:50/km Pace") oder einzeln ("5:00/km Pace").
+Keine Prozentwerte, Pace- oder Pulszonen beim Laufen: die beziehen sich auf eine Schwelle in Intervals.icu, die veraltet sein kann.
 Rad: "Z2", "75% " (FTP) oder Puls. Abschnitte mit Überschrift ohne "- " (z. B. "Warmup", "Cooldown"); Wiederholungen: Zeile "5x" (oder "Hauptteil 5x"), darunter die Schritte, danach Leerzeile.
-Beispiel:
+Beispiel für den Aufbau (Tempi an seine Stats anpassen):
 Warmup
-- 15m Z2 Pace
+- 15m 5:30-5:10/km Pace
 
 5x
-- 1km 95-100% Pace
-- 2m Z1 Pace
+- 1km 4:00-3:50/km Pace
+- 2m 6:30-5:30/km Pace
 
 Cooldown
-- 10m Z1 Pace`;
+- 10m 5:45-5:15/km Pace`;
 
 type Row = Record<string, unknown>;
 
@@ -84,11 +102,12 @@ async function daySummaries(db: SupabaseClient, u: string, from: string, to: str
   const day = (d: string) => (out[d] ||= { tag: d });
   for (const x of (s.data || []) as Row[]) {
     const d = day(x.day as string);
+    const pace = x.category === 'laufen' ? paceOf(x) : null;
     ((d.einheiten ||= []) as unknown[]).push({
       sport: x.category, art: x.subtype || undefined, titel: x.title || undefined,
       min: x.duration_s ? Math.round(Number(x.duration_s) / 60) : undefined,
       km: x.distance_m ? Math.round(Number(x.distance_m) / 100) / 10 : undefined,
-      puls: x.hr_avg || undefined, strain: x.strain || undefined
+      tempo: pace ? fmtPace(pace) : undefined, puls: x.hr_avg || undefined, strain: x.strain || undefined
     });
   }
   for (const x of (st.data || []) as Row[]) Object.assign(day(x.day as string), { status: x.status || undefined, notiz: x.note || undefined });
@@ -160,7 +179,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'bestzeiten',
-    description: 'Gemessene Laufbestzeiten von Strava je Standarddistanz (auch schnellste Teilstücke längerer Läufe), schnellste zuerst, mit Datum und Lauf. Einzige verlässliche Quelle für Rekorde/PRs.',
+    description: 'Laufbestzeiten je Standarddistanz aus Strava und Garmin (auch schnellste Teilstücke längerer Läufe), schnellste zuerst, mit Datum und Quelle. Einzige verlässliche Quelle für Rekorde/PRs.',
     input_schema: {
       type: 'object',
       properties: {
@@ -173,8 +192,27 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'prognose',
-    description: 'Hochgerechnete Wettkampfzeiten (5 km, 10 km, Halbmarathon, Marathon) nach Riegel aus den Strava-Bestleistungen der letzten 6 Monate, mit der Bestleistung, auf der sie beruhen; dazu Garmins Wettkampfprognose und VO2max, falls vorhanden. Für Zielzeiten und Trainingstempo.',
+    description: 'Hochgerechnete Wettkampfzeiten (5 km, 10 km, Halbmarathon, Marathon) nach Riegel aus den Bestleistungen der letzten 6 Monate (Strava und Garmin), mit der Bestleistung, auf der sie beruhen; dazu Garmins Wettkampfprognose und VO2max, falls vorhanden. Für Zielzeiten und Trainingstempo.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
+    name: 'garmin_suchen',
+    description: 'Einheiten von der Garmin-Uhr suchen (Läufe, Rad, Schwimmen …): ID, Start, Name, km, Zeit, Tempo, Puls, Kadenz, Training Load/Effekt, VO2max, Minuten je Pulszone, schnellste Teilstücke. Neueste zuerst.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        von: { type: 'string', description: 'YYYY-MM-DD' }, bis: { type: 'string', description: 'YYYY-MM-DD' },
+        sport: { type: 'string', enum: ['laufen', 'rad', 'schwimmen', 'fussball', 'kraft', 'sonstiges'] },
+        min_km: { type: 'number' }, anzahl: { type: 'integer', description: 'Standard 15, max. 40' },
+        sortierung: { type: 'string', enum: ['neueste', 'laengste', 'schnellste'], description: 'schnellste = höchstes Durchschnittstempo' }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'garmin_details',
+    description: 'Eine Garmin-Einheit mit Runden/Intervallen live abrufen (Strecke, Zeit, Tempo, Puls je Runde). Für Fragen zu einzelnen Intervallen oder zur Tempoeinteilung.',
+    input_schema: { type: 'object', properties: { id: { type: 'string', description: 'Garmin-ID aus garmin_suchen' } }, required: ['id'], additionalProperties: false }
   },
   {
     name: 'strava_suchen',
@@ -208,7 +246,7 @@ const TOOLS: Anthropic.Tool[] = [
   },
   {
     name: 'workout_erstellen',
-    description: `Legt ein strukturiertes Workout an, das über Intervals.icu auf seine Garmin-Uhr geht (Garmin-Connect-Kalender, auf der Uhr unter Training/Kalender). ${WORKOUT_SYNTAX}`,
+    description: `Nur auf ausdrücklichen Wunsch von Jörn. Legt ein strukturiertes Workout an, das über Intervals.icu auf seine Garmin-Uhr geht (Garmin-Connect-Kalender, auf der Uhr unter Training/Kalender). ${WORKOUT_SYNTAX}`,
     input_schema: {
       type: 'object',
       properties: {
@@ -216,9 +254,10 @@ const TOOLS: Anthropic.Tool[] = [
         name: { type: 'string', description: 'kurz, erscheint auf der Uhr, z. B. "5x1 km Schwelle"' },
         sport: { type: 'string', enum: ['laufen', 'rad', 'rolle', 'schwimmen'] },
         beschreibung: { type: 'string', description: 'Workout-Text in Intervals-Syntax' },
-        uhrzeit: { type: 'string', description: 'HH:MM, optional' }
+        uhrzeit: { type: 'string', description: 'HH:MM, optional' },
+        auftrag: { type: 'string', description: 'Wörtliches Zitat aus Jörns Nachricht, mit dem er dieses Workout verlangt oder deine Frage danach bejaht hat. Gibt es keins, nicht aufrufen, sondern nachfragen.' }
       },
-      required: ['datum', 'name', 'sport', 'beschreibung'], additionalProperties: false
+      required: ['datum', 'name', 'sport', 'beschreibung', 'auftrag'], additionalProperties: false
     }
   },
   {
@@ -253,6 +292,8 @@ async function runTool(db: SupabaseClient, u: string, name: string, input: Row):
     case 'verletzungen': return injuries(db, u);
     case 'bestzeiten': return bests(db, u, input);
     case 'prognose': return prognosis(db, u);
+    case 'garmin_suchen': return garminSearch(db, u, input);
+    case 'garmin_details': return garminDetails(db, u, String(input.id || ''));
     case 'strava_suchen': return stravaSearch(db, u, input);
     case 'plan_abfragen': {
       const d = typeof input.woche === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.woche) ? input.woche : localDay(new Date());
@@ -260,7 +301,9 @@ async function runTool(db: SupabaseClient, u: string, name: string, input: Row):
     }
     case 'strava_details': return stravaDetails(db, u, String(input.id || ''));
     case 'strava_statistik': return stravaStats(db, u);
-    case 'workout_erstellen': return createWorkout(input);
+    case 'workout_erstellen':
+      if (!String(input.auftrag || '').trim()) throw new Error('Nicht angelegt: ohne Auftrag von Jörn kein Workout. Frag ihn kurz, ob er dafür ein Training braucht.');
+      return createWorkout(input);
     case 'workouts_abfragen': {
       if (!intervalsConfigured()) return { hinweis: 'Intervals.icu ist noch nicht eingerichtet, Workouts auf die Uhr gehen noch nicht.' };
       const von = valid(input.von) ? input.von as string : localDay(new Date());
@@ -271,13 +314,45 @@ async function runTool(db: SupabaseClient, u: string, name: string, input: Row):
   }
 }
 
+/** Läufe und Bestleistungen aus Garmin und Strava seit einem Tag */
+async function runData(db: SupabaseClient, u: string, since?: string) {
+  const from = since ? `${since}T00:00:00Z` : '2000-01-01T00:00:00Z';
+  const all = async (page: (a: number, b: number) => PromiseLike<{ data: unknown; error: unknown }>) => {
+    const out: Row[] = [];
+    for (let i = 0; i < 20000; i += 1000) {   // Supabase liefert höchstens 1000 Zeilen pro Abfrage
+      const { data, error } = await page(i, i + 999);
+      if (error) throw error;
+      out.push(...(data || []) as Row[]);
+      if (((data || []) as Row[]).length < 1000) break;
+    }
+    return out;
+  };
+  const [runs, efforts] = await Promise.all([
+    all((a, b) => db.from('activities').select('source, name, start_at, distance_m, duration_s, hr_avg, hr_max, raw->bestzeiten').eq('user_id', u)
+      .in('source', ['garmin', 'strava']).eq('category', 'laufen').is('deleted_at', null).gte('start_at', from).order('start_at').order('id').range(a, b)),
+    all((a, b) => db.from('best_efforts').select('activity_external_id, name, elapsed_s, start_at').eq('user_id', u).gte('start_at', from)
+      .order('start_at').order('activity_external_id').order('name').range(a, b))
+  ]);
+  return { runs: runs.map(({ bestzeiten, ...r }): Row => ({ ...r, raw: { bestzeiten } })), efforts };
+}
+
+async function garminValues(db: SupabaseClient, u: string) {
+  const { data } = await db.from('garmin_daily').select('day, vo2max, vo2max_rad, race_5k_s, race_10k_s, race_hm_s, race_m_s').eq('user_id', u).gte('day', localDay(new Date(Date.now() - 400 * 86400000))).limit(1000);
+  return latestGarmin((data || []) as { day: string }[]);
+}
+
+/** Aktuelle Lauf-Stats für den Kontext jeder Antwort; ein Fehler hier darf die Antwort nicht verhindern. */
+async function currentForm(db: SupabaseClient, u: string) {
+  try {
+    const [{ runs, efforts }, g] = await Promise.all([runData(db, u, addDays(localDay(new Date()), -365)), garminValues(db, u)]);
+    const form = runForm(runs, efforts);
+    return form || g.vo2max ? JSON.stringify({ ...form, vo2max_garmin: g.vo2max || undefined }) : 'keine Läufe gefunden, keine Tempi nennen';
+  } catch (e) { console.error(e); return 'gerade nicht abrufbar, keine Tempi nennen'; }
+}
+
 async function prognosis(db: SupabaseClient, u: string) {
-  const since = new Date(Date.now() - 183 * 86400000).toISOString();
-  const { data, error } = await db.from('best_efforts').select('name, elapsed_s, start_at').eq('user_id', u).gte('start_at', since).limit(5000);
-  if (error) throw error;
-  const preds = predictRaces((data || []) as { name: string; elapsed_s: number; start_at: string }[]);
-  const { data: g } = await db.from('garmin_daily').select('day, vo2max, vo2max_rad, race_5k_s, race_10k_s, race_hm_s, race_m_s').eq('user_id', u).gte('day', localDay(new Date(Date.now() - 400 * 86400000))).limit(1000);
-  const gl = latestGarmin((g || []) as { day: string }[]);
+  const [{ runs, efforts }, gl] = await Promise.all([runData(db, u, addDays(localDay(new Date()), -183)), garminValues(db, u)]);
+  const preds = predictions(runEfforts(runs, efforts));
   const garmin = gl.race || gl.vo2max ? {
     stand_prognose: gl.race?.day,
     prognosen: gl.race ? Object.entries(gl.race).filter(([k, v]) => k !== 'day' && v).map(([k, v]) => ({ distanz: k, zeit: fmtEffort(v as number), sekunden: v })) : [],
@@ -294,28 +369,50 @@ async function prognosis(db: SupabaseClient, u: string) {
 async function bests(db: SupabaseClient, u: string, input: Row) {
   const name = effortName(input.distanz);
   if (!name) throw new Error(`Distanz unbekannt. Erlaubt: ${EFFORT_NAMES.join(', ')}`);
-  const { data, error } = await db.from('best_efforts').select('activity_external_id, name, elapsed_s, moving_s, start_at, pr_rank')
-    .eq('user_id', u).eq('name', name).order('elapsed_s').limit(500);
-  if (error) throw error;
-  const rows = (data || []) as { activity_external_id: string; name: string; elapsed_s: number; start_at: string }[];
+  const { runs, efforts } = await runData(db, u);
+  const top = bestTimes(recordEfforts(runEfforts(runs, efforts)), name, { year: input.jahr ? Number(input.jahr) : undefined, limit: Math.min(20, Number(input.anzahl) || 5) });
   const { count: offen } = await db.from('activities').select('id', { count: 'exact', head: true }).eq('user_id', u).eq('source', 'strava')
     .eq('category', 'laufen').is('details_at', null).is('deleted_at', null);
-  const top = topEfforts(rows, name, { year: input.jahr ? Number(input.jahr) : undefined, limit: Math.min(20, Number(input.anzahl) || 5) });
-  if (!top.length) {
-    const { count: runs } = await db.from('activities').select('id', { count: 'exact', head: true }).eq('user_id', u).eq('source', 'strava').eq('category', 'laufen');
-    return { distanz: name, zeiten: [], hinweis: runs ? `Noch keine Bestzeit gespeichert, ${offen ?? 0} Strava-Läufe warten noch auf ihre Details.` : 'Strava ist noch nicht verbunden, deshalb gibt es noch keine gemessenen Bestzeiten.' };
-  }
-  const ids = [...new Set(top.map(r => r.activity_external_id))];
-  const { data: acts } = await db.from('activities').select('external_id, name, distance_m').eq('user_id', u).eq('source', 'strava').in('external_id', ids);
-  const byId = new Map(((acts || []) as Row[]).map(a => [a.external_id, a]));
+  const strava = await stravaConn(db, u);
+  const hinweise = [
+    top.length ? '' : 'Keine Zeit für diese Distanz gespeichert. Nenne keine Zahl.',
+    strava ? '' : `Strava ist noch nicht verbunden. Die Liste kommt von Garmin${runs.length ? ` und reicht bis ${localDay(new Date(runs[0].start_at as string))} zurück` : ''}, ältere Bestzeiten fehlen.`,
+    offen ? `${offen} Strava-Läufe sind noch nicht ausgewertet, die Liste kann sich noch ändern.` : ''
+  ].filter(Boolean);
   return {
     distanz: name,
-    zeiten: top.map(r => {
-      const a = byId.get(r.activity_external_id);
-      return { zeit: fmtEffort(r.elapsed_s), sekunden: r.elapsed_s, tag: localDay(new Date(r.start_at)), lauf: a?.name, lauf_km: a?.distance_m ? Math.round(Number(a.distance_m) / 100) / 10 : undefined };
-    }),
-    hinweis: offen ? `${offen} ältere Strava-Läufe sind noch nicht ausgewertet, die Liste kann sich noch ändern.` : undefined
+    zeiten: top.map(r => ({ zeit: fmtEffort(r.elapsed_s), sekunden: r.elapsed_s, tag: localDay(new Date(r.start_at)), quelle: r.quelle, lauf: r.lauf, ganzer_lauf: r.ganzer_lauf })),
+    hinweis: hinweise.length ? hinweise.join(' ') : undefined
   };
+}
+
+const GARMIN_COLS = 'external_id, name, category, start_at, distance_m, duration_s, hr_avg, hr_max, raw';
+async function garminSearch(db: SupabaseClient, u: string, input: Row) {
+  const valid = (d: unknown) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const n = Math.max(1, Math.min(40, Number(input.anzahl) || 15));
+  let q = db.from('activities').select(GARMIN_COLS).eq('user_id', u).eq('source', 'garmin').is('deleted_at', null);
+  if (valid(input.von)) q = q.gte('start_at', `${input.von}T00:00:00+01:00`);
+  if (valid(input.bis)) q = q.lte('start_at', `${input.bis}T23:59:59+01:00`);
+  if (input.sport) q = q.eq('category', String(input.sport));
+  if (Number(input.min_km) > 0) q = q.gte('distance_m', Number(input.min_km) * 1000);
+  const { data, error } = await q.order('start_at', { ascending: false }).limit(input.sortierung && input.sortierung !== 'neueste' ? 1000 : n);
+  if (error) throw error;
+  const rows = (data || []) as Row[];
+  const speed = (r: Row) => Number(r.duration_s) > 0 ? Number(r.distance_m || 0) / Number(r.duration_s) : 0;
+  if (input.sortierung === 'laengste') rows.sort((a, b) => Number(b.distance_m || 0) - Number(a.distance_m || 0));
+  if (input.sortierung === 'schnellste') rows.sort((a, b) => speed(b) - speed(a));
+  return rows.length ? { treffer: rows.slice(0, n).map(garminListItem) } : { treffer: [], hinweis: 'Keine passenden Garmin-Einheiten.' };
+}
+
+async function garminDetails(db: SupabaseClient, u: string, id: string) {
+  if (!/^\d{1,20}$/.test(id)) throw new Error('Garmin-ID muss eine Zahl sein (aus garmin_suchen)');
+  const { data, error } = await db.from('activities').select(GARMIN_COLS).eq('user_id', u).eq('source', 'garmin').eq('external_id', id).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error('Diese Garmin-Einheit gibt es nicht, ID aus garmin_suchen nehmen');
+  const row = data as Row;
+  let runden = null;
+  try { runden = await garminLapsOf(db, id, String(row.category)); } catch (e) { console.error(e); }
+  return { ...garminListItem(row), ...(runden ? { runden } : { hinweis: 'Garmin liefert für diese Einheit keine Runden. Nenne keine Intervallzeiten.' }) };
 }
 
 const NOT_CONNECTED = { hinweis: 'Strava ist in der App noch nicht verbunden (kommt zum Jahreswechsel). Bis dahin keine Strava-Daten.' };
@@ -409,11 +506,12 @@ const PLAN_RULES = `Plane jetzt die flexiblen Einheiten einer Woche. Regeln:
 
 async function proposeWeek(db: SupabaseClient, u: string, client: Anthropic, start: string, wishes: string) {
   const today = localDay(new Date());
-  const [week, hist, inj] = await Promise.all([weekPlan(db, u, start), daySummaries(db, u, addDays(today, -13), today), injuries(db, u)]);
+  const [week, hist, inj, form] = await Promise.all([weekPlan(db, u, start), daySummaries(db, u, addDays(today, -13), today), injuries(db, u), currentForm(db, u)]);
   const active = (inj as Row[]).filter(i => !i.end_day);
   const prompt = `Heute ist ${today}. Woche: ${start} bis ${addDays(start, 6)} (planbar ab ${start > today ? start : today}).
 Aktuelle Woche mit festen Terminen, Geplantem und Erledigtem: ${JSON.stringify(weekForPrompt(week))}
 Letzte 14 Tage: ${JSON.stringify(hist)}
+Aktuelle Lauf-Stats (Tempi nur daraus): ${form}
 Aktive Verletzungen: ${active.length ? JSON.stringify(active) : 'keine'}
 Wünsche: ${wishes || 'keine'}`;
   const res = await client.beta.messages.create({
@@ -441,11 +539,12 @@ Wünsche: ${wishes || 'keine'}`;
 async function context(db: SupabaseClient, u: string) {
   const today = localDay(new Date());
   const weekday = new Date().toLocaleDateString('de-DE', { weekday: 'long', timeZone: 'Europe/Berlin' });
-  const [days, inj] = await Promise.all([daySummaries(db, u, addDays(today, -20), today), injuries(db, u)]);
+  const [days, inj, form] = await Promise.all([daySummaries(db, u, addDays(today, -20), today), injuries(db, u), currentForm(db, u)]);
   const active = (inj as Row[]).filter(i => !i.end_day);
   return `Heute ist ${weekday}, ${today}.
 Aktive Verletzungen: ${active.length ? JSON.stringify(active) : 'keine'}
-Letzte 21 Tage: ${JSON.stringify(days)}`;
+Aktuelle Lauf-Stats (gemessen und daraus berechnet, gelten vor allem, was früher im Gespräch steht): ${form}
+Letzte 21 Tage (tempo = Durchschnitt der ganzen Einheit): ${JSON.stringify(days)}`;
 }
 
 type ChatRow = { role: 'user' | 'assistant'; content: { text: string } };
