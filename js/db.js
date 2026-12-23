@@ -10,6 +10,7 @@ import { DEFAULT_EXERCISES } from './lib/strength.js';
 import { addDays } from './lib/dates.js';
 import { sheetToRows } from './lib/sheet.js';
 import { toRow, fromRow, toActivity } from './lib/rolle.js';
+import { sseEvents } from './lib/sse.js';
 
 const SUPABASE_JS = 'https://esm.sh/@supabase/supabase-js@2.120.0';
 
@@ -464,13 +465,42 @@ export async function coachNew() {
   if (state.mode === 'demo') { demo.coach = []; return { conversation_id: 'demo', messages: [] }; }
   return invoke('coach', { action: 'new' });
 }
-export async function coachSend(message, conversation_id) {
-  if (state.mode === 'demo') {
-    demo.coach = [...(demo.coach || []), { role: 'user', content: { text: message } },
-      { role: 'assistant', content: { text: 'Im Demo-Modus antworte ich nicht wirklich. Mit Supabase und API-Key schaue ich mir deine echten Daten an.' } }];
-    return { reply: demo.coach.at(-1).content.text, conversation_id: 'demo' };
+/** Gespräche, neuestes zuerst: { conversation_id, title, last_at, count } */
+export async function coachList() {
+  if (state.mode === 'demo') return demo.coach?.length ? [{ conversation_id: 'demo', title: demo.coach[0].content.text, last_at: demo.coach.at(-1).created_at, count: demo.coach.length / 2 }] : [];
+  return (await invoke('coach', { action: 'list' })).conversations;
+}
+/**
+ * Nachricht an den Coach, Antwort kommt laufend über onEvent ({type:'start'|'text'|'tool'}).
+ * Fehler mit final=true kommen vom Server; sonst ist nur die Verbindung weg (started = Antwort lief schon).
+ */
+export async function coachStream(message, conversation_id, cid, onEvent) {
+  if (state.mode === 'demo') return demoCoach(message, cid, onEvent);
+  const { data, error } = await sb.functions.invoke('coach', { body: { message, conversation_id, cid, stream: true } });
+  if (error) {
+    const server = error.name === 'FunctionsHttpError';
+    let msg = server ? error.message : 'Keine Verbindung zum Coach.';
+    if (server) try { msg = (await error.context.json()).error || msg; } catch {}
+    throw Object.assign(new Error(msg), { final: server });
   }
-  return invoke('coach', { message, conversation_id });
+  if (!(data instanceof Response)) return data; // ältere Server-Version ohne Streaming
+  try {
+    for await (const ev of sseEvents(data.body)) {
+      if (ev.type === 'done') return ev;
+      if (ev.type === 'error') throw Object.assign(new Error(ev.error), { final: true });
+      onEvent(ev);
+    }
+  } catch (e) { throw Object.assign(e, { started: true }); }
+  throw Object.assign(new Error('Verbindung unterbrochen'), { started: true });
+}
+async function demoCoach(message, cid, onEvent) {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const reply = 'Im **Demo-Modus** antworte ich nicht wirklich, so sähe eine Antwort aus:\n\n- Dienstag locker, 45 min Zone 2\n- Donnerstag Fußballtraining\n- Samstag 5 × 1000 m\n\nMit Supabase und API-Key schaue ich mir deine echten Daten an.';
+  await wait(400); onEvent({ type: 'tool', name: 'tage_abfragen' }); await wait(700);
+  for (const w of reply.match(/\S+\s*/g)) { onEvent({ type: 'text', text: w }); await wait(25); }
+  const created_at = new Date().toISOString();
+  demo.coach = [...(demo.coach || []), { role: 'user', content: { text: message, cid }, created_at }, { role: 'assistant', content: { text: reply }, created_at }];
+  return { reply, conversation_id: 'demo' };
 }
 export async function coachSpend() {
   if (state.mode === 'demo') return { month_usd: 0.42, limit: 100, warn: false };

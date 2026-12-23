@@ -2,6 +2,7 @@
 import * as db from './db.js';
 import { $, $$, esc } from './ui/dom.js';
 import { enterView, moveTabIndicator } from './ui/motion.js';
+import { watchViewport } from './ui/viewport.js';
 
 const VIEWS = {
   heute: { title: 'Heute', load: () => import('./views/today.js') },
@@ -26,6 +27,7 @@ async function route() {
   const old = $('#view');
   if (db.state.mode === 'live' && !db.state.user) {
     $('#tabbar').hidden = true;
+    document.body.dataset.view = 'login';
     $('#title').textContent = '';
     (await import('./views/login.js')).render(old);
     return;
@@ -53,6 +55,7 @@ async function route() {
     await mod.render(el, route);
     if (id !== routeId) { el.dataset.gone = '1'; return; }
     old.dataset.gone = '1';
+    document.body.dataset.view = name; // der Coach-Chat belegt den ganzen Bildschirm
     $('#view').replaceWith(el);
     // Nur beim Wechsel der Ansicht einblenden, nicht bei jedem Neuzeichnen nach dem Speichern.
     if (switching) enterView(el);
@@ -60,15 +63,17 @@ async function route() {
   } catch (err) {
     console.error(err);
     if (id !== routeId) return;
+    document.body.dataset.view = 'fehler';
     old.innerHTML = `<section class="card"><h2>Fehler</h2><p class="error">${esc(err.message)}</p><button class="btn" onclick="location.reload()">Neu laden</button></section>`;
   }
 }
 
 (async () => {
+  watchViewport();
   await db.init();
   $('#modeBadge').hidden = db.state.mode !== 'demo';
   window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
-  window.addEventListener('resize', () => moveTabIndicator($('#tabbar')));
+  new ResizeObserver(() => moveTabIndicator($('#tabbar'))).observe($('#tabbar'));
   await route();
   const done = location.hash.match(/(strava|whoop)=(verbunden|abgebrochen)/);
   if (done) {

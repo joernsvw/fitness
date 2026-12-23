@@ -1,10 +1,12 @@
 // Coach: Chat mit Claude. Kennt die letzten Wochen und kann per Werkzeug gezielt nachschauen (nur lesen).
-// Body: { message: string, conversation_id?: string } → { reply, conversation_id }
+// Body: { message: string, conversation_id?: string, cid?: string } → { reply, conversation_id }
+//       dasselbe mit stream: true → Server-Sent Events: start, tool, text …, done (oder error)
+//       { action: 'list' } → { conversations } (neueste zuerst)
 //       { action: 'history', conversation_id? } → { messages, conversation_id }
 //       { action: 'new' } → neues Gespräch
 import Anthropic from 'npm:@anthropic-ai/sdk@1.20.0';
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.120.0';
-import { admin, env, handle, json, requireUser, HttpError } from '../_shared/env.ts';
+import { admin, cors, env, handle, json, requireUser, HttpError } from '../_shared/env.ts';
 import { localDay, addDays, weekStart, weekday } from '../_shared/lib/dates.js';
 import { buildWeek, weekForPrompt } from '../_shared/lib/plan.js';
 import { exerciseHistory, records } from '../_shared/lib/strength.js';
@@ -16,6 +18,7 @@ import { intervalsConfigured, createWorkout, listWorkouts, deleteWorkout } from 
 
 const MODEL = 'claude-opus-5-5';
 const HISTORY = 30;           // so viele Nachrichten des Gesprächs gehen mit
+const SHOW = 200;             // so viele zeigt der Chat an
 const MAX_ROUNDS = 8;         // Werkzeug-Runden pro Antwort
 // Preise Claude Opus 5.5 in $ pro 1 Mio. Tokens (Cache-Schreiben = 1,25 × Eingabe)
 const PRICE = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
@@ -445,6 +448,78 @@ Aktive Verletzungen: ${active.length ? JSON.stringify(active) : 'keine'}
 Letzte 21 Tage: ${JSON.stringify(days)}`;
 }
 
+type ChatRow = { role: 'user' | 'assistant'; content: { text: string } };
+type Emit = (ev: Row) => void;
+
+/** Alle Gespräche mit erster Frage als Titel, neuestes zuerst. */
+async function conversations(db: SupabaseClient, u: string) {
+  const { data, error } = await db.from('coach_messages').select('conversation_id, content, created_at').eq('user_id', u).eq('role', 'user')
+    .order('created_at', { ascending: false }).limit(1000);
+  if (error) throw error;
+  const map = new Map<string, { conversation_id: string; title: string; last_at: string; count: number }>();
+  for (const r of (data || []) as { conversation_id: string; content: { text?: string }; created_at: string }[]) {
+    const c = map.get(r.conversation_id) || { conversation_id: r.conversation_id, title: '', last_at: r.created_at, count: 0 };
+    c.title = String(r.content?.text || '').slice(0, 120); c.count++;   // die älteste Frage gewinnt
+    map.set(r.conversation_id, c);
+  }
+  return [...map.values()];
+}
+
+/** Eine Frage beantworten: Werkzeug-Runden mit Claude, danach Frage und Antwort speichern. emit meldet den Fortschritt. */
+async function answer({ db, u, conv, text, cid, history }: { db: SupabaseClient; u: string; conv: string; text: string; cid?: string; history: ChatRow[] }, emit: Emit) {
+  const messages: Anthropic.MessageParam[] = history.map(m => ({ role: m.role, content: m.content.text }));
+  // Gespräch muss mit „user" beginnen und abwechseln
+  while (messages.length && messages[0].role !== 'user') messages.shift();
+  messages.push({ role: 'user', content: text });
+
+  const client = new Anthropic({ apiKey: env('ANTHROPIC_API_KEY') });
+  const system: Anthropic.TextBlockParam[] = [
+    { type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: await context(db, u) }
+  ];
+
+  emit({ type: 'start', conversation_id: conv });
+  let reply = '';
+  const used: string[] = [];
+  const tok = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    // Bei einer Ablehnung durch die Sicherheitsfilter springt serverseitig ein Ersatzmodell ein
+    const run = client.beta.messages.stream({
+      model: MODEL, max_tokens: 16000, system, tools: TOOLS, messages: messages as Anthropic.Beta.BetaMessageParam[],
+      output_config: { effort: 'medium' },
+      betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default'
+    });
+    run.on('text', t => emit({ type: 'text', text: t }));
+    const res = await run.finalMessage() as unknown as Anthropic.Message;
+    const us = res.usage as unknown as Row;
+    tok.input += Number(us.input_tokens || 0); tok.output += Number(us.output_tokens || 0);
+    tok.cacheRead += Number(us.cache_read_input_tokens || 0); tok.cacheWrite += Number(us.cache_creation_input_tokens || 0);
+    if (res.stop_reason === 'refusal') { reply = 'Dazu kann ich leider nichts sagen.'; break; }
+    const textOut = res.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('\n').trim();
+    const calls = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
+    if (res.stop_reason !== 'tool_use' || !calls.length) { reply = textOut || reply; break; }
+    messages.push({ role: 'assistant', content: res.content });
+    const results: Anthropic.ToolResultBlockParam[] = await Promise.all(calls.map(async c => {
+      used.push(c.name);
+      emit({ type: 'tool', name: c.name });
+      try { return { type: 'tool_result' as const, tool_use_id: c.id, content: JSON.stringify(await runTool(db, u, c.name, (c.input || {}) as Row)) }; }
+      catch (e) { return { type: 'tool_result' as const, tool_use_id: c.id, content: (e as Error).message, is_error: true }; }
+    }));
+    messages.push({ role: 'user', content: results });
+    if (round === MAX_ROUNDS - 1) reply = textOut || 'Ich habe zu viele Daten nachgeschlagen, frag bitte etwas konkreter.';
+  }
+  if (!reply) reply = 'Keine Antwort erhalten, versuch es bitte noch mal.';
+
+  const usd = Math.round((tok.input * PRICE.input + tok.output * PRICE.output + tok.cacheRead * PRICE.cacheRead + tok.cacheWrite * PRICE.cacheWrite) / 1e6 * 10000) / 10000;
+  const now = Date.now();
+  await db.from('coach_messages').insert([
+    { user_id: u, conversation_id: conv, role: 'user', content: { text, cid }, created_at: new Date(now).toISOString() },
+    { user_id: u, conversation_id: conv, role: 'assistant', content: { text: reply, tools: used, usd, tokens: tok }, created_at: new Date(now + 1).toISOString() }
+  ]);
+  const month_usd = Math.round(await monthSpend(db, u) * 100) / 100;
+  return { reply, conversation_id: conv, tools: used, usd, month_usd, warn: month_usd >= SPEND_WARN_USD };
+}
+
 Deno.serve(handle(async req => {
   const u = await requireUser(req);
   const db = admin();
@@ -458,10 +533,11 @@ Deno.serve(handle(async req => {
     conv = (data?.[0]?.conversation_id as string) || null;
   }
   if (body.action === 'new') return json({ conversation_id: crypto.randomUUID(), messages: [] });
-  const loadHistory = async () => conv
-    ? ((await db.from('coach_messages').select('role, content, created_at').eq('user_id', u).eq('conversation_id', conv).order('created_at', { ascending: false }).limit(HISTORY)).data || []).reverse()
+  const loadHistory = async (limit: number) => conv
+    ? ((await db.from('coach_messages').select('role, content, created_at').eq('user_id', u).eq('conversation_id', conv).order('created_at', { ascending: false }).limit(limit)).data || []).reverse()
     : [];
-  if (body.action === 'history') return json({ conversation_id: conv, messages: await loadHistory() });
+  if (body.action === 'history') return json({ conversation_id: conv, messages: await loadHistory(SHOW) });
+  if (body.action === 'list') return json({ conversations: await conversations(db, u) });
   if (body.action === 'spend') { const m = await monthSpend(db, u); return json({ month_usd: Math.round(m * 100) / 100, limit: SPEND_WARN_USD, warn: m >= SPEND_WARN_USD }); }
 
   if (body.action === 'plan') {
@@ -477,52 +553,26 @@ Deno.serve(handle(async req => {
   if (text.length > 4000) throw new HttpError(400, 'Nachricht zu lang');
   conv ||= crypto.randomUUID();
 
-  const history = (await loadHistory()) as { role: 'user' | 'assistant'; content: { text: string } }[];
-  const messages: Anthropic.MessageParam[] = history.map(m => ({ role: m.role, content: m.content.text }));
-  // Gespräch muss mit „user" beginnen und abwechseln
-  while (messages.length && messages[0].role !== 'user') messages.shift();
-  messages.push({ role: 'user', content: text });
+  const history = (await loadHistory(HISTORY)) as ChatRow[];
+  const cid = typeof body.cid === 'string' ? body.cid.slice(0, 64) : undefined;
+  const turn = { db, u, conv, text, cid, history };
+  if (!body.stream) return json(await answer(turn, () => {}));
 
-  const client = new Anthropic({ apiKey: env('ANTHROPIC_API_KEY') });
-  const system: Anthropic.TextBlockParam[] = [
-    { type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } },
-    { type: 'text', text: await context(db, u) }
-  ];
-
-  let reply = '';
-  const used: string[] = [];
-  const tok = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  for (let round = 0; round < MAX_ROUNDS; round++) {
-    // Bei einer Ablehnung durch die Sicherheitsfilter springt serverseitig ein Ersatzmodell ein
-    const res = await client.beta.messages.create({
-      model: MODEL, max_tokens: 16000, system, tools: TOOLS, messages: messages as Anthropic.Beta.BetaMessageParam[],
-      output_config: { effort: 'medium' },
-      betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default'
-    }) as unknown as Anthropic.Message;
-    const us = res.usage as unknown as Row;
-    tok.input += Number(us.input_tokens || 0); tok.output += Number(us.output_tokens || 0);
-    tok.cacheRead += Number(us.cache_read_input_tokens || 0); tok.cacheWrite += Number(us.cache_creation_input_tokens || 0);
-    if (res.stop_reason === 'refusal') { reply = 'Dazu kann ich leider nichts sagen.'; break; }
-    const textOut = res.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map(b => b.text).join('\n').trim();
-    const calls = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
-    if (res.stop_reason !== 'tool_use' || !calls.length) { reply = textOut || reply; break; }
-    messages.push({ role: 'assistant', content: res.content });
-    const results: Anthropic.ToolResultBlockParam[] = await Promise.all(calls.map(async c => {
-      used.push(c.name);
-      try { return { type: 'tool_result' as const, tool_use_id: c.id, content: JSON.stringify(await runTool(db, u, c.name, (c.input || {}) as Row)) }; }
-      catch (e) { return { type: 'tool_result' as const, tool_use_id: c.id, content: (e as Error).message, is_error: true }; }
-    }));
-    messages.push({ role: 'user', content: results });
-    if (round === MAX_ROUNDS - 1) reply = textOut || 'Ich habe zu viele Daten nachgeschlagen, frag bitte etwas konkreter.';
-  }
-  if (!reply) reply = 'Keine Antwort erhalten, versuch es bitte noch mal.';
-
-  const usd = Math.round((tok.input * PRICE.input + tok.output * PRICE.output + tok.cacheRead * PRICE.cacheRead + tok.cacheWrite * PRICE.cacheWrite) / 1e6 * 10000) / 10000;
-  const now = Date.now();
-  await db.from('coach_messages').insert([
-    { user_id: u, conversation_id: conv, role: 'user', content: { text }, created_at: new Date(now).toISOString() },
-    { user_id: u, conversation_id: conv, role: 'assistant', content: { text: reply, tools: used, usd, tokens: tok }, created_at: new Date(now + 1).toISOString() }
-  ]);
-  const month_usd = Math.round(await monthSpend(db, u) * 100) / 100;
-  return json({ reply, conversation_id: conv, tools: used, usd, month_usd, warn: month_usd >= SPEND_WARN_USD });
+  const enc = new TextEncoder();
+  let open = true;
+  const stream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      const write = (s: string) => { if (open) try { ctrl.enqueue(enc.encode(s)); } catch { open = false; } };
+      const emit: Emit = ev => write(`data: ${JSON.stringify(ev)}\n\n`);
+      const ping = setInterval(() => write(': ping\n\n'), 10000);   // hält Mobilfunk-Verbindungen offen
+      const work = answer(turn, emit)
+        .then(r => emit({ type: 'done', ...r }))
+        .catch(e => { console.error(e); emit({ type: 'error', error: (e as Error).message }); })
+        .finally(() => { clearInterval(ping); if (open) { open = false; ctrl.close(); } });
+      // Auch zu Ende schreiben und speichern, wenn das Handy gesperrt wird: die App holt die Antwort dann nach.
+      (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime?.waitUntil(work);
+    },
+    cancel() { open = false; }
+  });
+  return new Response(stream, { headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' } });
 }));

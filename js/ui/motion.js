@@ -26,6 +26,7 @@ export function moveTabIndicator(bar) {
   if (!ind) { ind = document.createElement('i'); ind.className = 'ind'; ind.setAttribute('aria-hidden', 'true'); bar.prepend(ind); }
   const a = bar.querySelector('a.active');
   if (!a) { ind.style.opacity = '0'; return; }
+  if (!a.offsetWidth) return; // Leiste ist gerade ausgeblendet (Tastatur offen)
   const first = !ind.dataset.placed;
   if (first) ind.style.transition = 'none';
   ind.style.opacity = '1';
