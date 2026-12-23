@@ -13,6 +13,7 @@ const SUGGEST = ['Wie war meine letzte Woche?', 'Was soll ich heute machen?', 'B
 const STATUS = {
   tage_abfragen: 'Schaut deine Tage an', kraft_abfragen: 'Schaut deine Kraftwerte an', jahresstatistik: 'Rechnet dein Jahr zusammen',
   bestzeiten: 'Sucht deine Bestzeiten', prognose: 'Rechnet deine Prognose', strava_suchen: 'Sucht bei Strava', strava_details: 'Liest die Strava-Einheit',
+  garmin_suchen: 'Sucht bei Garmin', garmin_details: 'Liest die Garmin-Einheit',
   strava_statistik: 'Holt deine Strava-Summen', plan_abfragen: 'Schaut in deinen Plan', workout_erstellen: 'Legt das Workout an',
   workouts_abfragen: 'Schaut auf deine Uhr', workout_loeschen: 'Löscht das Workout', verletzungen: 'Schaut deine Verletzungen an'
 };
