@@ -1,5 +1,7 @@
 // Garmin (Personal API) und Intervals.icu: reine Umwandlungen, getestet in Node, benutzt in den Edge Functions.
 import { localDay } from './dates.js';
+import { fmtEffort } from './efforts.js';
+import { tempo } from './stravaDetail.js';
 
 const num = v => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 const int = v => (num(v) == null ? null : Math.round(Number(v)));
@@ -22,6 +24,20 @@ function garminStart(a) {
   const g = a.startTimeGMT || a.startTimeGmt;
   if (g) return Date.parse(String(g).replace(' ', 'T') + (/[zZ]|[+-]\d\d:?\d\d$/.test(g) ? '' : 'Z'));
   return NaN;
+}
+
+/** Schnellste Teilstücke aus der Garmin-Liste (fastestSplit_<Meter>) → { '5k': Sekunden, … }, {} wenn Garmin keine liefert */
+const SPLIT_NAMES = { 1000: '1k', 1609: '1 mile', 5000: '5k', 10000: '10k', 21098: 'Half-Marathon', 42195: 'Marathon' };
+export function garminBestSplits(a) {
+  const out = {};
+  for (const [m, name] of Object.entries(SPLIT_NAMES)) { const s = int(a[`fastestSplit_${m}`]); if (s > 0) out[name] = s; }
+  return out;
+}
+
+/** Zeit je Pulszone in Minuten aus der Garmin-Liste (hrTimeInZone_1 … 5), null wenn nicht vorhanden */
+function zoneMinutes(a) {
+  const z = [1, 2, 3, 4, 5].map(i => num(a[`hrTimeInZone_${i}`]));
+  return z.some(v => v != null) ? z.map(v => Math.round((v || 0) / 60)) : null;
 }
 
 /** Garmin-Aktivität (activitylist-service) → activities-Zeile. null, wenn keine Startzeit lesbar ist. */
@@ -50,7 +66,8 @@ export function garminToActivity(a) {
     raw: {
       typeKey, vo2max: num(a.vO2MaxValue), aerobic_te: num(a.aerobicTrainingEffect), anaerobic_te: num(a.anaerobicTrainingEffect),
       training_load: num(a.activityTrainingLoad), elevation_gain: num(a.elevationGain), avg_cadence: num(a.averageRunningCadenceInStepsPerMinute),
-      avg_power: num(a.avgPower), device: a.deviceId ?? null
+      avg_power: num(a.avgPower), device: a.deviceId ?? null,
+      bestzeiten: garminBestSplits(a), zonen_min: zoneMinutes(a)
     },
     deleted_at: null
   };
@@ -95,6 +112,35 @@ export function latestGarmin(rows = []) {
     vo2max: vo2 ? { value: Number(vo2.vo2max), day: vo2.day } : null,
     race: race ? { day: race.day, '5k': race.race_5k_s, '10k': race.race_10k_s, 'Half-Marathon': race.race_hm_s, Marathon: race.race_m_s } : null
   };
+}
+
+/** activities-Zeile (source garmin) → Suchtreffer für den Coach */
+export function garminListItem(r) {
+  const raw = r.raw || {}, sport = r.category === 'rad' ? 'ride' : '';
+  const mps = Number(r.distance_m) > 0 && Number(r.duration_s) > 0 ? r.distance_m / r.duration_s : 0;
+  const best = Object.entries(raw.bestzeiten || {}).map(([k, s]) => [k, fmtEffort(s)]);
+  const out = {
+    id: r.external_id, start: r.start_at, name: r.name, sport: r.category, km: r.distance_m ? Math.round(r.distance_m / 10) / 100 : undefined,
+    zeit: r.duration_s ? fmtEffort(r.duration_s) : undefined, tempo: tempo(mps, sport), puls: r.hr_avg, puls_max: r.hr_max,
+    kadenz: raw.avg_cadence ? Math.round(raw.avg_cadence) : undefined, hm: raw.elevation_gain != null ? Math.round(raw.elevation_gain) : undefined,
+    watt: raw.avg_power, training_load: raw.training_load != null ? Math.round(raw.training_load) : undefined,
+    effekt_aerob: raw.aerobic_te, effekt_anaerob: raw.anaerobic_te, vo2max: raw.vo2max,
+    minuten_je_pulszone: raw.zonen_min, schnellste_teilstuecke: best.length ? Object.fromEntries(best) : undefined
+  };
+  for (const k of Object.keys(out)) if (out[k] == null) delete out[k];
+  return out;
+}
+
+/** Runden (activity-service/splits: lapDTOs) → kompakte Liste */
+export function garminLaps(data, category = 'laufen') {
+  return (Array.isArray(data?.lapDTOs) ? data.lapDTOs : []).slice(0, 60).map((l, i) => {
+    const m = Number(l.distance) || 0, s = Number(l.duration) || 0;
+    return {
+      nr: l.lapIndex ?? i + 1, km: Math.round(m / 10) / 100, zeit: s ? fmtEffort(Math.round(s)) : undefined,
+      tempo: m >= 50 && s ? tempo(m / s, category === 'rad' ? 'ride' : '') : undefined,
+      puls: int(l.averageHR) ?? undefined, puls_max: int(l.maxHR) ?? undefined, art: l.intensityType || undefined
+    };
+  });
 }
 
 // ---------- Ablauf des Garmin-Schlüssels ----------
