@@ -2,7 +2,7 @@
 // Nur Abruf (pull). Der Schlüssel läuft nach 30 Tagen bis 1 Jahr ab; das Ablaufdatum steht in connections.expires_at.
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.120.0';
 import { log } from './env.ts';
-import { garminToActivity, garminVo2, garminRacePredictions } from './lib/garmin.js';
+import { garminToActivity, garminVo2, garminRacePredictions, garminLaps } from './lib/garmin.js';
 import { localDay, addDays } from './lib/dates.js';
 import { remerge } from './merge-db.ts';
 
@@ -128,6 +128,35 @@ async function racePredictions(token: string, from: string, to: string) {
   return { rows: {}, path: null };
 }
 
+/** Runden einer Aktivität live. Der Endpunkt ist für die Personal API nicht dokumentiert, deshalb darf er fehlen (null). */
+export async function garminLapsOf(db: SupabaseClient, id: string, category: string) {
+  const laps = garminLaps(await garminApi(`/activity-service/activity/${id}/splits`, await garminToken(db)), category);
+  return laps.length ? laps : null;
+}
+
+/**
+ * Läufe des letzten Jahres, die vor den schnellsten Teilstücken importiert wurden, nachladen:
+ * pro Abgleich höchstens 60 Tage, neueste zuerst. Sessions ändern sich dadurch nicht.
+ */
+async function backfillSplits(db: SupabaseClient, userId: string, token: string) {
+  const missing = () => db.from('activities').select('id, external_id, start_at, raw').eq('user_id', userId).eq('source', 'garmin').eq('category', 'laufen')
+    .is('deleted_at', null).is('raw->bestzeiten', null);
+  const { data: newest, error } = await missing().gte('start_at', new Date(Date.now() - 365 * 86400000).toISOString()).order('start_at', { ascending: false }).limit(1);
+  if (error) throw error;
+  if (!newest?.length) return 0;
+  const to = localDay(new Date(newest[0].start_at as string)), from = addDays(to, -60);
+  const byId = new Map((await activities(token, from, to)).map(garminToActivity).filter(Boolean).map(r => [r!.external_id, r!.raw]));
+  const { data: rows, error: e2 } = await missing().gte('start_at', `${from}T00:00:00Z`).lte('start_at', newest[0].start_at);
+  if (e2) throw e2;
+  for (const r of rows || []) {
+    // nicht mehr bei Garmin: leer markieren, damit es nicht endlos neu versucht wird
+    const raw = byId.get(r.external_id as string) || { ...(r.raw as Record<string, unknown> || {}), bestzeiten: {} };
+    const { error: e3 } = await db.from('activities').update({ raw }).eq('id', r.id);
+    if (e3) throw e3;
+  }
+  return (rows || []).length;
+}
+
 export async function syncGarmin(db: SupabaseClient, userId: string, sinceMs: number, untilMs?: number) {
   await ensureGarminConnection(db, userId);
   const token = await garminToken(db);
@@ -153,6 +182,10 @@ export async function syncGarmin(db: SupabaseClient, userId: string, sinceMs: nu
   if (dailyRows.length) {
     const { error } = await db.from('garmin_daily').upsert(dailyRows, { onConflict: 'user_id,day' });
     if (error) throw error;
+  }
+  if (!untilMs) {
+    try { const n = await backfillSplits(db, userId, token); if (n) notes.push(`${n} ältere Läufe ergänzt`); }
+    catch (e) { notes.push(`Teilstücke: ${(e as Error).message.slice(0, 80)}`); }
   }
   await db.from('connections').update({ last_sync_at: new Date().toISOString() }).eq('user_id', userId).eq('provider', 'garmin');
   await log(db, userId, 'garmin-sync', 'ok', { von: from, aktivitaeten: rows.length, sessions, tageswerte: dailyRows.length, ...(race.path ? { prognose: race.path } : {}), ...(notes.length ? { hinweis: notes.join('; ') } : {}) });
