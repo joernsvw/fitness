@@ -59,7 +59,7 @@ export async function render(el, rerender) {
       <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
       <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
     </section>
-    <p class="muted small" style="text-align:center">Fitness · Version 0.22</p>`;
+    <p class="muted small" style="text-align:center">Fitness · Version 0.23</p>`;
   const busy = (b, txt) => { b.disabled = true; b.textContent = txt; };
   // Ladekreis → Haken; bei Fehler wackelt der Button
   const press = (b, fn, after = rerender) => async () => {
