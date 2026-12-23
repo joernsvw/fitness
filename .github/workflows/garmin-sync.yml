@@ -1,0 +1,20 @@
+name: Garmin-Abgleich
+# Garmin hat für die Personal API keine Webhooks. Ohne diesen Job kamen Läufe erst mit dem
+# 12-Stunden-Takt des Token-Relays (12/0 Uhr) oder beim Öffnen der App an.
+# Tagsüber alle 30 Minuten die letzten 2 Tage holen (GitHub startet Cron-Jobs oft ein paar Minuten später).
+on:
+  schedule:
+    - cron: '*/30 5-22 * * *'   # 06:00–23:30 Winterzeit
+  workflow_dispatch:
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Garmin abgleichen
+        env:
+          APP_SECRET: ${{ secrets.APP_SECRET }}
+        run: |
+          if [ -z "$APP_SECRET" ]; then echo "::error::GitHub-Secret APP_SECRET fehlt"; exit 1; fi
+          hash=$(printf %s "$APP_SECRET" | sha256sum | cut -d' ' -f1)
+          curl -sS --fail-with-body -X POST "https://gipkeigytjuoodhjcuyr.supabase.co/functions/v1/sync" \
+            -H "Content-Type: application/json" -H "x-app-secret-sha256: $hash" -d '{"days":2,"provider":"garmin"}'
