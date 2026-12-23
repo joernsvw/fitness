@@ -19,27 +19,53 @@ export async function whoopTokenRequest(params: Record<string, string>) {
   return res.json();
 }
 
-/** Gültiger Access-Token. Achtung: Jeder Refresh macht den alten Refresh-Token ungültig → sofort speichern. */
+const LOCK = 'refreshing:';
+const LOCK_MS = 20_000;
+
+/**
+ * Gültiger Access-Token. WHOOP dreht bei jedem Refresh den Refresh-Token: Nur der zuletzt ausgegebene gilt.
+ * Laufen zwei Refreshes gleichzeitig (mehrere Webhooks + Sync), konnte ein schon entwerteter Token gespeichert
+ * werden, und die Verbindung war tot. Deshalb erneuert nur ein Aufruf: Er setzt per Vergleich-und-Tausch eine
+ * Sperre in access_token; alle anderen warten, bis der neue Token gespeichert ist.
+ */
 export async function whoopToken(db: SupabaseClient, userId: string): Promise<string> {
-  const { data: c } = await db.from('connections').select('*').eq('user_id', userId).eq('provider', 'whoop').single();
+  const read = async () => (await db.from('connections').select('access_token, refresh_token, expires_at').eq('user_id', userId).eq('provider', 'whoop').single()).data;
+  const locked = (x: { access_token?: string } | null) => !!x?.access_token?.startsWith(LOCK) && Date.now() - Number(x.access_token.slice(LOCK.length)) < LOCK_MS;
+  const waitForOther = async () => {
+    for (let i = 0; i < 15; i++) {
+      await new Promise(r => setTimeout(r, 1000));
+      const now = await read();
+      if (now && !now.access_token?.startsWith(LOCK)) return now.access_token as string;
+    }
+    throw new Error('WHOOP-Token wird gerade erneuert, gleich noch mal versuchen');
+  };
+
+  const c = await read();
   if (!c) throw new Error('WHOOP nicht verbunden');
-  if (c.expires_at && Date.parse(c.expires_at) - Date.now() > 120_000) return c.access_token;
+  if (locked(c)) return waitForOther();
+  const usable = c.access_token && !c.access_token.startsWith(LOCK);
+  if (usable && c.expires_at && Date.parse(c.expires_at) - Date.now() > 120_000) return c.access_token;
   if (!c.refresh_token) throw new Error('WHOOP neu verbinden: kein Refresh-Token gespeichert');
+
+  // Sperre setzen: gelingt nur, wenn die Zeile noch genau so aussieht wie gelesen.
+  const q = db.from('connections').update({ access_token: LOCK + Date.now() })
+    .eq('user_id', userId).eq('provider', 'whoop').eq('refresh_token', c.refresh_token);
+  const { data: won } = await (c.access_token ? q.eq('access_token', c.access_token) : q.is('access_token', null)).select('user_id');
+  if (!won?.length) return waitForOther();
+
   let t;
   try {
     t = await whoopTokenRequest({ grant_type: 'refresh_token', refresh_token: c.refresh_token, scope: 'offline' });
   } catch (e) {
-    // Mehrere Webhooks/Syncs gleichzeitig: ein anderer Aufruf hat den Token schon erneuert und unseren entwertet.
-    await new Promise(r => setTimeout(r, 1500));
-    const { data: now } = await db.from('connections').select('access_token, refresh_token, expires_at').eq('user_id', userId).eq('provider', 'whoop').single();
-    if (now && now.refresh_token !== c.refresh_token && now.expires_at && Date.parse(now.expires_at) > Date.now()) return now.access_token;
+    await db.from('connections').update({ access_token: usable ? c.access_token : null }).eq('user_id', userId).eq('provider', 'whoop').eq('refresh_token', c.refresh_token);
     throw new Error(`WHOOP neu verbinden (Mehr → WHOOP): Anmeldung abgelaufen. ${(e as Error).message.slice(0, 120)}`);
   }
-  // Ein erfolgreicher Refresh entwertet den alten Token bei WHOOP, also immer sofort speichern
-  await db.from('connections').update({
+  // Sofort speichern: der alte Refresh-Token ist ab jetzt ungültig.
+  const { error } = await db.from('connections').update({
     access_token: t.access_token, refresh_token: t.refresh_token ?? c.refresh_token,
     expires_at: new Date(Date.now() + t.expires_in * 1000).toISOString()
   }).eq('user_id', userId).eq('provider', 'whoop');
+  if (error) throw new Error(`WHOOP-Token konnte nicht gespeichert werden: ${error.message}`);
   return t.access_token;
 }
 
