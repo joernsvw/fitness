@@ -37,7 +37,7 @@ Die App läuft dann unter `https://joernsvw.github.io/fitness/`.
 
 Der Workflow **Nächtlicher Abgleich** holt jede Nacht die letzten 7 Tage nach und hält das Gratis-Projekt aktiv.
 
-**Strava-Basis-URL:** Ab 04.01.2027 nutzen die Funktionen `https://api-v3.strava.com` und fallen bei Problemen auf `https://www.strava.com/api/v3` zurück (läuft am 01.06.2027 aus). Mit dem Secret `STRAVA_API_BASE` lässt sich die URL fest einstellen.
+**Strava-Basis-URL:** Die Funktionen nutzen `https://www.strava.com/api/v3`. Die neue Adresse wird `https://v3.api.strava.com`; Strava nennt den Termin noch (Anfang 2027), erst dann wird umgestellt. Mit dem Secret `STRAVA_API_BASE` lässt sich die URL fest einstellen.
 
 ### 4. Claude-Coach
 GitHub-Secret `ANTHROPIC_API_KEY`, danach Deploy-Workflow laufen lassen.

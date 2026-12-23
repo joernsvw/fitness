@@ -6,29 +6,19 @@ import { localDay } from './lib/dates.js';
 import { stravaBestEfforts } from './lib/efforts.js';
 import { remerge } from './merge-db.ts';
 
-// Ab 04.01.2027 gilt die neue Basis-URL, die alte läuft am 01.06.2027 aus.
-// Per Secret STRAVA_API_BASE überschreibbar. Fällt die neue aus, wird die alte probiert.
-const OLD_BASE = 'https://www.strava.com/api/v3';
-const NEW_BASE = 'https://api-v3.strava.com';
-function bases(): string[] {
-  const forced = Deno.env.get('STRAVA_API_BASE');
-  if (forced) return [forced];
-  return Date.now() >= Date.parse('2027-01-04T00:00:00Z') ? [NEW_BASE, OLD_BASE] : [OLD_BASE];
-}
+// Die neue Basis-URL wird https://v3.api.strava.com; Strava nennt den Termin noch (Anfang 2027).
+// Erst dann umstellen, bewusst ohne Datumsautomatik. Per Secret STRAVA_API_BASE überschreibbar.
+const API_BASE = 'https://www.strava.com/api/v3';
 
 export async function stravaApi(path: string, token: string, init: RequestInit = {}) {
-  let last: Response | null = null;
-  for (const base of bases()) {
-    try {
-      const res = await fetch(base + path, { ...init, headers: { ...(init.headers || {}), Authorization: `Bearer ${token}` } });
-      if (res.status !== 404 || base === OLD_BASE) { last = res; break; }
-      last = res;
-    } catch (_) { /* nächste Basis probieren */ }
-  }
-  if (!last) throw new Error('Strava nicht erreichbar');
-  if (last.status === 429) throw new Error('Strava-Limit erreicht (100 Abrufe/15 min), bitte später weitermachen');
-  if (!last.ok) throw new Error(`Strava ${path}: ${last.status} ${await last.text()}`);
-  return last.status === 204 ? null : last.json();
+  const base = Deno.env.get('STRAVA_API_BASE') || API_BASE;
+  let res: Response;
+  try {
+    res = await fetch(base + path, { ...init, headers: { ...(init.headers || {}), Authorization: `Bearer ${token}` } });
+  } catch (_) { throw new Error('Strava nicht erreichbar'); }
+  if (res.status === 429) throw new Error('Strava-Limit erreicht (100 Abrufe/15 min), bitte später weitermachen');
+  if (!res.ok) throw new Error(`Strava ${path}: ${res.status} ${await res.text()}`);
+  return res.status === 204 ? null : res.json();
 }
 
 export async function exchangeCode(code: string) {
@@ -136,9 +126,9 @@ export async function backfillBestEfforts(db: SupabaseClient, userId: string, ma
 /** Webhook-Abo einrichten, falls noch keins existiert. */
 export async function ensureStravaSubscription(callbackUrl: string) {
   const q = new URLSearchParams({ client_id: env('STRAVA_CLIENT_ID'), client_secret: env('STRAVA_CLIENT_SECRET') });
-  const existing = await fetch(`${OLD_BASE}/push_subscriptions?${q}`).then(r => r.json()).catch(() => []);
+  const existing = await fetch(`${API_BASE}/push_subscriptions?${q}`).then(r => r.json()).catch(() => []);
   if (Array.isArray(existing) && existing.some((s: { callback_url: string }) => s.callback_url === callbackUrl)) return 'vorhanden';
-  const res = await fetch(`${OLD_BASE}/push_subscriptions`, {
+  const res = await fetch(`${API_BASE}/push_subscriptions`, {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: env('STRAVA_CLIENT_ID'), client_secret: env('STRAVA_CLIENT_SECRET'), callback_url: callbackUrl, verify_token: verifyToken() })
   });
