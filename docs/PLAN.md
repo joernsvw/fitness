@@ -29,7 +29,7 @@ Supabase „fitness"
    └─ Cron (pg_cron): nightly-sync 03:30 → Abgleich 7 Tage + Sheet-Backup
 ```
 
-- Strava-Basis-URL konfigurierbar (`STRAVA_API_BASE`, Standard `https://www.api-v3.strava.com/api/v3` ab 04.01.2027), Abmelden über `oauth/revoke`.
+- Strava-Basis-URL konfigurierbar (`STRAVA_API_BASE`, Standard `https://www.strava.com/api/v3`; neu wird `https://v3.api.strava.com`, sobald Strava den Termin nennt), Abmelden über `oauth/revoke`.
 - WHOOP API v2: workouts, recovery, sleep, cycles; Webhooks `workout.updated`, `recovery.updated`, `sleep.updated`.
 - Öffentliches Repo: keine echten Trainingsdaten im Repo. Seed-/Demo-Daten sind synthetisch.
 
