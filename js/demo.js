@@ -37,7 +37,8 @@ export function demoData(year, today) {
     if ((wd === 1 || wd === 4) && r() < 0.55) add(day, 'kraft', 7, 55, null, wd === 1 ? 'Oberkörper' : 'Beine & Core', { sources: ['whoop', 'manual'] });
     if (wd === 7 && r() < 0.3) add(day, 'rad', 10, 120 + Math.floor(r() * 60), 45 + r() * 30, r() < .5 ? 'Indoor Fahrrad' : 'Fahrrad', { subtype: 'rolle' });
   }
-  injuries.push({ id: 'demo-i1', body_part: 'Wade', side: 'links', severity: 1, start_day: addDays(today, -5), end_day: null, note: 'Zieht beim Antritt', injury_updates: [] });
+  injuries.push({ id: 'demo-i1', body_part: 'Wade', side: 'links', severity: 1, start_day: addDays(today, -5), end_day: null, note: 'Zieht beim Antritt',
+    injury_updates: [5, 4, 2, 1].map(n => ({ day: addDays(today, -n), trend: n === 4 ? 'gleich' : null, severity: null, note: null, exercises: n !== 4 })) });
   injuries.push({ id: 'demo-i2', body_part: 'Knie', side: 'rechts', severity: 2, start_day: `${year}-09-20`, end_day: `${year}-10-25`, note: 'Nach Zweikampf', injury_updates: [] });
   journal.push({ id: 'demo-j1', day: today, text: 'Beine schwer vom Spiel, trotzdem locker gelaufen.', mood: 4, energy: 3, sleep_feel: 3, tags: ['müde'] });
   // Kraft: Katalog, zwei Vorlagen, Sätze mit langsamer Steigerung

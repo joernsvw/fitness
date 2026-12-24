@@ -45,7 +45,7 @@ Alle Tabellen haben `user_id uuid default auth.uid()` und RLS `user_id = auth.ui
 | `exercises` | Übungskatalog | `name`, `muscle_groups text[]`, `equipment`, `is_bodyweight` |
 | `templates`, `template_exercises` | Workout-Vorlagen | Reihenfolge, Ziel-Sätze/-Wdh. |
 | `strength_sets` | Kraftsätze | `session_id`, `exercise_id`, `set_no`, `reps`, `weight_kg`, `rpe`, `done_at`, `source` (manual/strava/whoop) |
-| `injuries`, `injury_updates` | Verletzungen + Check-ins | `body_part`, `side`, `severity` (1–3), `start_day`, `end_day`; Check-in `trend` (besser/gleich/schlechter/abgeheilt) |
+| `injuries`, `injury_updates` | Verletzungen + Check-ins | `body_part`, `side`, `severity` (1–3), `start_day`, `end_day`; Check-in `trend` (besser/gleich/schlechter/abgeheilt), `exercises` (Übungen dagegen gemacht) |
 | `journal_entries` | Freitext für den Coach (später) | `day`, `text`, `tags` |
 | `plans`, `planned_sessions` | Trainingsplan | `day`, `category`, `kind` (fixed = Fußballtermin, flexible), `title`, `intensity`, `status` (geplant/erledigt/abgesagt/verschoben), `session_id`, `recurrence_id` |
 | `recurring_events` | wiederkehrende Fußballtermine | `weekday`, `time`, `kind` (training/spiel), `valid_from`, `valid_to` |

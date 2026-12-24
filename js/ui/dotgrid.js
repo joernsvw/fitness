@@ -6,10 +6,10 @@ const MON = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Ok
 
 /**
  * @param dayMap Map aus buildDayMap
- * @param {{ from: string, to: string, today: string, cats: Set<string>, color: string, selected?: string }} o
+ * @param {{ from: string, to: string, today: string, cats: Set<string>, color: string, selected?: string, min?: string }} o  min: Tage davor nur als Umriss
  * @returns {{ svg: string, active: number, days: number }}
  */
-export function dotGrid(dayMap, { from, to, today, cats, color, selected }) {
+export function dotGrid(dayMap, { from, to, today, cats, color, selected, min = from }) {
   const start = weekStart(from), weeks = Math.round((Date.parse(weekStart(to)) - Date.parse(start)) / (7 * 864e5)) + 1;
   const LEFT = 20, TOP = 14, W = 340;
   const step = (W - LEFT) / weeks, r = Math.max(1.6, Math.min(5.2, step * 0.36));
@@ -29,8 +29,8 @@ export function dotGrid(dayMap, { from, to, today, cats, color, selected }) {
       const cx = (LEFT + c * step + step / 2).toFixed(1), cy = (TOP + k * step + step / 2).toFixed(1);
       const d = dayMap.get(day);
       const on = !!d && [...d.cats].some(x => cats.has(x));
-      if (day <= today) { days++; if (on) active++; }
-      const cls = day > today ? 'fut' : on ? 'on' : 'off';
+      if (day >= min && day <= today) { days++; if (on) active++; }
+      const cls = day > today || day < min ? 'fut' : on ? 'on' : 'off';
       out += `<circle class="dot ${cls}${day === today ? ' today' : ''}${day === selected ? ' sel' : ''}" data-day="${day}" cx="${cx}" cy="${cy}" r="${r.toFixed(2)}"${on ? ` fill="${color}"` : ''}/>`;
     }
   }
