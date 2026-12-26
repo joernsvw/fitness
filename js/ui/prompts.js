@@ -4,6 +4,7 @@ import { openSheet, toast, $, $$, esc } from './dom.js';
 import { DAY_STATUS, STATUS_KEYS } from '../lib/sports.js';
 import { addDays, dayLabel, localDay, daysBetween } from '../lib/dates.js';
 import { injuryName } from './forms.js';
+import { exerciseOn } from '../lib/injuries.js';
 import * as db from '../db.js';
 
 const seen = key => localStorage.getItem('fitness.prompt.' + key) === '1';
@@ -18,7 +19,7 @@ export async function collectPrompts(today = localDay(new Date())) {
     if (!seen(`day.${day}`)) out.push({ type: 'day', day, key: `day.${day}` });
   }
   for (const inj of injuries.filter(i => !i.end_day && i.start_day < today)) {
-    if ((inj.injury_updates || []).some(u => u.day === today)) continue;
+    if ((inj.injury_updates || []).some(u => u.day === today && u.trend)) continue;
     if (!seen(`inj.${inj.id}.${today}`)) out.push({ type: 'injury', injury: inj, key: `inj.${inj.id}.${today}` });
   }
   // Coach-Kosten über der Warnschwelle (einmal pro Monat)
@@ -69,15 +70,38 @@ export async function runPrompts(onDone) {
         el.classList.add('prompt');
         el.innerHTML = `
           <p class="muted" style="margin-top:0">Seit ${dayLabel(i.start_day)}, Tag ${daysBetween(i.start_day, today) + 1}${i.note ? ' · ' + esc(i.note) : ''}</p>
+          <h3>Heute schon Übungen dagegen gemacht?</h3>
+          <div class="seg">${[['1', 'Ja'], ['0', 'Noch nicht']].map(([v, l]) => `<button data-ex="${v}">${l}</button>`).join('')}</div>
+          <h3>Wie fühlt es sich an?</h3>
           <div class="trend">${['besser', 'gleich', 'schlechter', 'abgeheilt'].map(t => `<button data-t="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
           <button class="btn ghost block" data-later style="margin-top:12px">Später</button>`;
-        $$('[data-t]', el).forEach(b => b.onclick = async () => {
-          const t = b.dataset.t;
-          const sev = t === 'besser' ? Math.max(1, i.severity - 1) : t === 'schlechter' ? Math.min(3, i.severity + 1) : null;
-          await db.injuryCheckin(i, today, t, sev); markSeen(p.key); changed = true;
-          toast(t === 'abgeheilt' ? 'Abgeheilt 💪' : 'Notiert'); close(); next();
-        });
-        $('[data-later]', el).onclick = () => { markSeen(p.key); close(); next(); };
+        // Fertig, sobald beide Fragen beantwortet sind. Nur eine beantwortet: der Knopf unten speichert sie.
+        let ex = exerciseOn(i, today) ? true : null, trend = null, saving = false;
+        const later = $('[data-later]', el);
+        const mark = () => {
+          $$('[data-ex]', el).forEach(b => b.setAttribute('aria-pressed', ex !== null && (b.dataset.ex === '1') === ex));
+          $$('[data-t]', el).forEach(b => b.setAttribute('aria-pressed', b.dataset.t === trend));
+          later.textContent = ex === null && !trend ? 'Später' : 'Nur das speichern';
+        };
+        const save = async () => {
+          if (saving) return;
+          saving = true;
+          try {
+            if (ex !== null) { await db.injuryExercises(i, today, ex); changed = true; }
+            if (trend) {
+              const sev = trend === 'besser' ? Math.max(1, i.severity - 1) : trend === 'schlechter' ? Math.min(3, i.severity + 1) : null;
+              await db.injuryCheckin(i, today, trend, sev); changed = true;
+            }
+          } catch (e) { saving = false; toast(e.message); return; }
+          markSeen(p.key);
+          if (ex !== null || trend) toast(trend === 'abgeheilt' ? 'Abgeheilt 💪' : 'Notiert');
+          close(); next();
+        };
+        const pick = () => { mark(); if (trend === 'abgeheilt' || (trend && ex !== null)) save(); };
+        $$('[data-ex]', el).forEach(b => b.onclick = () => { ex = b.dataset.ex === '1'; pick(); });
+        $$('[data-t]', el).forEach(b => b.onclick = () => { trend = b.dataset.t; pick(); });
+        later.onclick = save;
+        mark();
       });
     }
   };

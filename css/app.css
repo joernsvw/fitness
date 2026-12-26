@@ -270,6 +270,11 @@ input.shake { border-color: var(--warn); }
 .prompt h2 { margin-bottom: 6px; }
 .prompt .trend { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; }
 .prompt .trend button { border: 1px solid var(--line); background: transparent; border-radius: 10px; padding: 10px 4px; }
+.prompt h3 { margin: 14px 0 6px; font-size: .95rem; }
+.prompt .trend { margin-top: 0; }
+.prompt .trend button[aria-pressed="true"] { background: var(--panel-2); border-color: var(--accent-2); }
+.exbtn { margin-bottom: 8px; }
+.exbtn[aria-pressed="true"] { background: var(--accent-2); color: #1b1f1d; border-color: transparent; }
 .inj-up { background: var(--panel-2); border-radius: 14px; padding: 12px; margin-bottom: 12px; }
 .inj-up h3 { margin: 0 0 8px; font-size: .95rem; }
 .inj-up .trend { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }

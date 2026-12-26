@@ -148,7 +148,9 @@ export async function setDay(day, status, note) {
 // ---------- Verletzungen ----------
 export async function injuries() {
   if (state.mode === 'demo') return demo.injuries.slice().sort((a, b) => b.start_day.localeCompare(a.start_day));
-  return must(await sb.from('injuries').select('*, injury_updates(day, trend, severity, note)').order('start_day', { ascending: false }).limit(100));
+  const q = cols => sb.from('injuries').select(`*, injury_updates(${cols})`).order('start_day', { ascending: false }).limit(100);
+  const r = await q('day, trend, severity, note, exercises');
+  return r.error ? must(await q('day, trend, severity, note')) : r.data;   // Spalte exercises gibt es erst nach der Migration
 }
 export async function addInjury(inj) {
   if (state.mode === 'demo') { demo.injuries.push({ end_day: null, ...inj, id: `demo-i${Date.now()}`, injury_updates: [] }); return; }
@@ -162,11 +164,18 @@ export async function deleteInjury(id) {
   if (state.mode === 'demo') { demo.injuries = demo.injuries.filter(i => i.id !== id); return; }
   must(await sb.from('injuries').delete().eq('id', id));
 }
+/** Übungen dagegen an einem Tag gemacht (true) oder nicht (false). Ein Check-in desselben Tages bleibt erhalten. */
+export async function injuryExercises(injury, day, exercises) {
+  if (state.mode !== 'demo') must(await sb.from('injury_updates').upsert({ injury_id: injury.id, day, exercises }, { onConflict: 'injury_id,day' }));
+  const old = (injury.injury_updates || []).find(u => u.day === day);
+  injury.injury_updates = (injury.injury_updates || []).filter(u => u.day !== day).concat({ trend: null, severity: null, note: null, ...old, day, exercises });
+}
 /** Check-in: besser / gleich / schlechter / abgeheilt */
 export async function injuryCheckin(injury, day, trend, severity, note = null) {
   const upd = { injury_id: injury.id, day, trend, severity: severity ?? null, note };
   if (state.mode === 'demo') {
-    injury.injury_updates = (injury.injury_updates || []).filter(u => u.day !== day).concat(upd);
+    const old = (injury.injury_updates || []).find(u => u.day === day);
+    injury.injury_updates = (injury.injury_updates || []).filter(u => u.day !== day).concat({ ...old, ...upd });
     if (severity) injury.severity = severity;
     if (trend === 'abgeheilt') injury.end_day = day;
     return;

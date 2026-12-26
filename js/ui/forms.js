@@ -1,7 +1,9 @@
 // Eingabe-Sheets: Tag eintragen (Status + Notiz), Verletzungen, Session-Details.
 import { openSheet, toast, esc, $, $$ } from './dom.js';
 import { CATEGORIES, DAY_STATUS, STATUS_KEYS, BODY_PARTS, SIDES, SEVERITY } from '../lib/sports.js';
-import { dayLabel, fmtDuration, fmtKm, localDay, daysBetween } from '../lib/dates.js';
+import { addDays, dayLabel, fmtDuration, fmtKm, localDay, daysBetween, weekStart } from '../lib/dates.js';
+import { exerciseOn, exerciseStats } from '../lib/injuries.js';
+import { dotGrid } from './dotgrid.js';
 import { setsSummary } from '../lib/strength.js';
 import * as db from '../db.js';
 import { holdToConfirm, withLoading, shake } from './buttons.js';
@@ -58,21 +60,52 @@ export const bindChips = (root, vals) => $$('.chipset', root).forEach(set => set
 const TRENDS = ['besser', 'gleich', 'schlechter', 'abgeheilt'];
 const TREND_ICON = { besser: '↗', gleich: '→', schlechter: '↘', abgeheilt: '✓' };
 
+/** „Übungen dagegen“ im Stil der Verläufe: Kennzahlen, Punkte-Raster der letzten 6 Monate, Tag antippen zum Nachtragen. */
+function exerciseHistory(root, injury, today, onChange) {
+  const end = injury.end_day && injury.end_day < today ? injury.end_day : today;
+  let sel = null;
+  const draw = () => {
+    const st = exerciseStats(injury, today), did = sel && exerciseOn(injury, sel) === true;
+    const map = new Map(st.done.map(d => [d, { cats: new Set(['uebungen']) }]));
+    const grid = dotGrid(map, { from: addDays(end, -182), to: addDays(weekStart(end), 6), today: end, cats: new Set(['uebungen']), color: '#A3C7AD', selected: sel, min: injury.start_day });
+    $('summary', root).textContent = `Übungen dagegen (${st.done.length}×)`;
+    $('[data-exbody]', root).innerHTML = `
+      ${st.days ? `<div class="pstats" style="margin:8px 0 2px"><div><b>${st.done.length}</b><span>${st.done.length === 1 ? 'Tag' : 'Tage'} gemacht</span></div><div><b>${st.missed}</b><span>ohne</span></div><div><b>${st.pct} %</b><span>seit ${dayLabel(st.first)}</span></div></div>` : ''}
+      <div class="dotwrap">${grid.svg}</div>
+      ${sel ? `<div class="cdinfo"><span class="main"><div class="t">${dayLabel(sel, true)}</div><div class="m">${did ? 'Übungen gemacht' : 'Keine Übungen eingetragen'}</div></span><button type="button" class="btn ghost" data-extoggle>${did ? 'Entfernen' : 'Nachtragen'}</button></div>`
+        : '<p class="muted small" style="margin:6px 0 0">Tag antippen, um Übungen nachzutragen.</p>'}`;
+    $('svg.dots', root).onclick = e => {
+      const d = e.target.dataset?.day;
+      if (!d || d < injury.start_day || d > end) return;
+      sel = d; draw();
+    };
+    const t = $('[data-extoggle]', root);
+    if (t) t.onclick = async () => {
+      t.disabled = true;
+      try { await db.injuryExercises(injury, sel, !did); draw(); onChange(); } catch (e) { t.disabled = false; toast(e.message); }
+    };
+  };
+  draw();
+  return draw;
+}
+
 /** Neue Verletzung oder bestehende bearbeiten, mit Verlauf und Update. Vergangene Verletzungen: „Schon vorbei“ + „Bis“. */
 export function injurySheet(injury, onDone, day = localDay(new Date())) {
   const today = localDay(new Date());
   openSheet(injury ? injuryName(injury) : 'Neue Verletzung', (el, close) => {
     const vals = { body_part: injury?.body_part || null, side: injury?.side || null, severity: String(injury?.severity || 1), past: injury?.end_day ? '1' : '0' };
     let trend = null;
-    const ups = (injury?.injury_updates || []).slice().sort((x, y) => y.day.localeCompare(x.day));
+    const ups = (injury?.injury_updates || []).filter(u => u.trend).sort((x, y) => y.day.localeCompare(x.day));
     const active = injury && !injury.end_day;
     el.innerHTML = `
       ${active ? `<section class="inj-up">
         <h3>Update für ${dayLabel(today)}</h3>
+        <button type="button" class="btn ghost block exbtn" data-exnow></button>
         <div class="trend">${TRENDS.map(t => `<button type="button" data-t="${t}" aria-pressed="false">${TREND_ICON[t]} ${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
         <div class="row" style="margin-top:8px"><input type="text" name="upnote" maxlength="300" placeholder="Wie fühlt es sich an? (optional)" style="flex:1;min-width:0"><button type="button" class="btn primary" data-up>Eintragen</button></div>
       </section>` : ''}
-      ${ups.length ? `<details class="inj-log" ${active ? 'open' : ''}><summary>Verlauf (${ups.length} ${ups.length === 1 ? 'Update' : 'Updates'})</summary><ul class="list">${ups.map(u => `<li><span class="main"><div class="t">${TREND_ICON[u.trend] || ''} ${esc(u.trend)}${u.severity ? ` · ${SEVERITY[u.severity]}` : ''}</div><div class="m">${dayLabel(u.day)}${u.note ? ' · ' + esc(u.note) : ''}</div></span></li>`).join('')}</ul></details>` : ''}
+      ${ups.length ? `<details class="inj-log" ${active ? 'open' : ''}><summary>Verlauf (${ups.length} ${ups.length === 1 ? 'Update' : 'Updates'})</summary><ul class="list">${ups.map(u => `<li><span class="main"><div class="t">${TREND_ICON[u.trend] || ''} ${esc(u.trend)}${u.severity ? ` · ${SEVERITY[u.severity]}` : ''}${u.exercises ? ' · Übungen ✓' : ''}</div><div class="m">${dayLabel(u.day)}${u.note ? ' · ' + esc(u.note) : ''}</div></span></li>`).join('')}</ul></details>` : ''}
+      ${active || (injury && exerciseStats(injury, today).days) ? '<details class="inj-log" data-exlog><summary></summary><div data-exbody></div></details>' : ''}
       <form>
         <div class="field"><span class="muted small">Wo?</span>${chips('body_part', BODY_PARTS.map(p => [p, p]), vals.body_part)}</div>
         <div class="field"><span class="muted small">Seite</span>${chips('side', Object.entries(SIDES), vals.side)}</div>
@@ -105,6 +138,21 @@ export function injurySheet(injury, onDone, day = localDay(new Date())) {
         close(); toast(end ? 'Vergangene Verletzung gespeichert' : 'Verletzung gespeichert'); onDone?.();
       } catch (er) { err(er.message); }
     };
+    const now = $('[data-exnow]', el), log = $('[data-exlog]', el);
+    const markNow = () => {
+      if (!now) return;
+      const did = exerciseOn(injury, today) === true;
+      now.setAttribute('aria-pressed', did);
+      now.textContent = did ? '✓ Übungen heute gemacht' : 'Übungen heute gemacht?';
+    };
+    const redraw = log && exerciseHistory(log, injury, today, () => { markNow(); onDone?.(); });
+    markNow();
+    if (now) now.onclick = async () => {
+      now.disabled = true;
+      try { await db.injuryExercises(injury, today, exerciseOn(injury, today) !== true); markNow(); redraw(); onDone?.(); }
+      catch (e) { toast(e.message); }
+      now.disabled = false;
+    };
     if (active) {
       const tb = $$('[data-t]', el);
       tb.forEach(b => b.onclick = () => { trend = b.dataset.t; tb.forEach(x => x.setAttribute('aria-pressed', x === b)); });
@@ -126,7 +174,7 @@ export function injurySheet(injury, onDone, day = localDay(new Date())) {
 export const injuryName = i => `${i.body_part}${i.side ? ' ' + i.side : ''}`;
 export function injuryLine(i, today = localDay(new Date())) {
   const days = daysBetween(i.start_day, i.end_day || today) + 1;
-  const last = (i.injury_updates || []).slice().sort((a, b) => b.day.localeCompare(a.day))[0];
+  const last = (i.injury_updates || []).filter(u => u.trend).sort((a, b) => b.day.localeCompare(a.day))[0];
   return `<li><button class="link" data-injury="${esc(i.id)}">
     <span class="bar" style="background:${i.end_day ? 'var(--line)' : ['', '#E8C35A', '#E0975F', '#D9605F'][i.severity]}"></span>
     <span class="main"><div class="t">${esc(injuryName(i))}</div>
