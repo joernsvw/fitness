@@ -254,10 +254,10 @@ export async function garminDaily(days = 400) {
 export const sheetBackup = year => invoke('sheet-backup', { year });
 
 /**
- * Historien-Import monatsweise ab 1.1. des Vorjahres (kurze Aufrufe statt eines langen Jobs).
+ * Historien-Import monatsweise ab 1.1.2025 (kurze Aufrufe statt eines langen Jobs).
  * `onStep(done, total, label)` meldet den Fortschritt. Bricht beim ersten Fehler ab.
  */
-export async function importHistory(onStep, fromDay = `${new Date().getFullYear() - 1}-01-01`) {
+export async function importHistory(onStep, fromDay = '2025-01-01') {
   const today = localDay(new Date());
   const months = [];
   for (let d = fromDay; d <= today; ) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tempo, compactDetail, compactStats, compactListItem } from '../js/lib/stravaDetail.js';
+import { tempo, compactDetail, compactStats, compactListItem, compactStreams } from '../js/lib/stravaDetail.js';
 
 test('Tempo für Laufen und Rad', () => {
   assert.equal(tempo(1000 / 312, 'Run'), '5:12/km');
@@ -41,4 +41,25 @@ test('Statistik und Suchtreffer', () => {
   assert.ok(!s.schwimmen);
   const li = compactListItem({ external_id: '7', name: 'Lauf', sport_type: 'Run', start_at: '2026-12-05T09:00:00Z', distance_m: 5000, duration_s: 1500, hr_avg: 150, raw: { average_speed: 1000 / 300 } });
   assert.deepEqual(li, { id: '7', start: '2026-12-05T09:00:00Z', name: 'Lauf', sport: 'Run', km: 5, zeit: '25:00', tempo: '5:00/km', puls: 150 });
+});
+
+test('Verlauf wird in Zeitabschnitte zusammengefasst', () => {
+  const time = Array.from({ length: 601 }, (_, i) => i);
+  const st = {
+    time: { data: time }, distance: { data: time.map(s => (s <= 300 ? s * 4 : 1200 + (s - 300) * 2.5)) },
+    heartrate: { data: time.map(s => (s <= 300 ? 170 : 140)) }, cadence: { data: time.map(() => 85) }
+  };
+  const v = compactStreams(st, 'Run', { teile: 2 });
+  assert.deepEqual(v, [
+    { von: '0:00', bis: '5:00', km: 1.2, tempo: '4:10/km', puls: 170, kadenz: 170 },
+    { von: '5:00', bis: '10:00', km: 1.95, tempo: '6:40/km', puls: 140, kadenz: 170 }
+  ]);
+  const part = compactStreams(st, 'Run', { von: 5, bis: 7, teile: 4 });
+  assert.equal(part.length, 4);
+  assert.equal(part[0].von, '5:00');
+  assert.equal(part.at(-1).bis, '7:00');
+  assert.deepEqual(compactStreams({}, 'Run'), []);
+  assert.deepEqual(compactStreams(st, 'Run', { von: 20 }), []);
+  // Lücke in der Aufzeichnung darf nicht hängen bleiben
+  assert.equal(compactStreams({ time: { data: [0, 1, 500, 501] }, distance: { data: [0, 3, 3, 6] } }, 'Run', { teile: 5 }).at(-1).bis, '8:21');
 });

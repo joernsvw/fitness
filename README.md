@@ -33,7 +33,7 @@ Die App läuft dann unter `https://joernsvw.github.io/fitness/`.
 3. **Supabase-Access-Token** unter [Account → Access Tokens](https://supabase.com/dashboard/account/tokens) erzeugen.
 4. **GitHub-Secrets** (Repo → Settings → Secrets and variables → Actions): `SUPABASE_ACCESS_TOKEN`, `APP_SECRET` (beliebige lange Zufallszeichenkette), `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `WHOOP_CLIENT_ID`, `WHOOP_CLIENT_SECRET`.
 5. Workflow **Edge Functions deployen** läuft bei jedem Push auf `main` (oder manuell). Er überträgt die Secrets nach Supabase und deployt die Funktionen.
-6. In der App unter **Mehr → Verbindungen** Strava und WHOOP verbinden. Der erste Import holt alles ab 1.1. des Vorjahres; das Strava-Webhook-Abo wird automatisch angelegt.
+6. In der App unter **Mehr → Verbindungen** Strava und WHOOP verbinden. Beim Verbinden kommen die letzten 30 Tage, „Verlauf importieren" holt alles ab 1.1.2025. Das Strava-Webhook-Abo wird automatisch angelegt und ersetzt ein altes derselben API-App.
 
 Der Workflow **Nächtlicher Abgleich** holt jede Nacht die letzten 7 Tage nach und hält das Gratis-Projekt aktiv.
 

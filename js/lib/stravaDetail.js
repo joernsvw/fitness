@@ -81,3 +81,46 @@ export function compactListItem(r) {
   for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
   return out;
 }
+
+/**
+ * GET /activities/{id}/streams (key_by_type) → Verlauf in gleich langen Zeitabschnitten.
+ * Tempo = Strecke/Zeit des Abschnitts, Puls/Watt = Mittel über die Zeit. Lange Lücken (Pause der Aufzeichnung) zählen beim Tempo mit.
+ * @param {any} st
+ * @param {string} sport
+ * @param {{ von?: number, bis?: number, teile?: number }} [opts]  von/bis in Minuten seit Start
+ */
+export function compactStreams(st, sport = '', { von, bis, teile = 30 } = {}) {
+  const t = st?.time?.data || [];
+  if (t.length < 2) return [];
+  const from = Math.max(t[0], (von || 0) * 60), to = Math.min(t[t.length - 1], bis > 0 ? bis * 60 : Infinity);
+  if (!(to > from)) return [];
+  const step = Math.max(10, Math.ceil((to - from) / Math.max(1, Math.min(60, teile))));
+  const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+  const out = [];
+  let i = t.findIndex(x => x >= from);
+  while (i < t.length - 1 && t[i] < to) {
+    const end = Math.min(to, t[i] + step);
+    let j = i + 1;
+    while (j < t.length - 1 && t[j] < end) j++;
+    const mean = key => {
+      const d = st[key]?.data;
+      if (!d) return undefined;
+      let sum = 0, w = 0;
+      for (let k = i + 1; k <= j; k++) if (d[k] != null) { sum += d[k] * (t[k] - t[k - 1]); w += t[k] - t[k - 1]; }
+      return w ? sum / w : undefined;
+    };
+    const dist = st.distance?.data, alt = st.altitude?.data, cad = mean('cadence');
+    const seg = {
+      von: mmss(t[i]), bis: mmss(t[j]),
+      km: dist ? round(dist[j] / 1000, 2) : undefined,
+      tempo: dist ? tempo((dist[j] - dist[i]) / (t[j] - t[i]), sport) : undefined,
+      puls: round(mean('heartrate'), 0), watt: round(mean('watts'), 0),
+      kadenz: cad ? Math.round(/run/i.test(sport) ? cad * 2 : cad) : undefined,
+      hoehe: alt ? round(alt[j], 0) : undefined
+    };
+    for (const k of Object.keys(seg)) if (seg[k] === undefined) delete seg[k];
+    out.push(seg);
+    i = j;
+  }
+  return out;
+}
