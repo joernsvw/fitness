@@ -11,7 +11,7 @@ import { localDay, addDays, weekStart, weekday } from '../_shared/lib/dates.js';
 import { buildWeek, weekForPrompt } from '../_shared/lib/plan.js';
 import { exerciseHistory, records } from '../_shared/lib/strength.js';
 import { EFFORT_NAMES, effortName, fmtEffort } from '../_shared/lib/efforts.js';
-import { compactDetail, compactStats, compactListItem } from '../_shared/lib/stravaDetail.js';
+import { compactDetail, compactStats, compactListItem, compactStreams } from '../_shared/lib/stravaDetail.js';
 import { stravaApi, stravaToken, saveBestEfforts } from '../_shared/strava.ts';
 import { latestGarmin, garminListItem } from '../_shared/lib/garmin.js';
 import { runForm, runEfforts, recordEfforts, predictions, bestTimes, fmtPace, paceOf } from '../_shared/lib/form.js';
@@ -61,7 +61,10 @@ Was du über ihn weißt:
 
 Woher deine Daten kommen (erst nachschauen, dann antworten, das Nachschauen nicht erwähnen):
 - Garmin: garmin_suchen findet alle Einheiten von der Uhr (Tempo, Puls, Zonen, Training Load, Kadenz), garmin_details holt die Runden/Intervalle einer Einheit.
-- Strava: strava_suchen, strava_details (Splits, Runden, Pulszonen, Beschreibung) und strava_statistik. Strava wird zum Jahreswechsel verbunden; meldet es „nicht verbunden", nimm Garmin.
+- Strava: alle Einheiten mit seinen eigenen Namen und Notizen. strava_suchen findet sie, strava_details zeigt Splits, Runden, Pulszonen und seine Beschreibung
+  (oft steht dort, wie es sich angefühlt hat oder was geplant war), strava_verlauf Tempo und Puls im Verlauf, strava_statistik die Summen.
+  Geht es um eine bestimmte Einheit, lies zuerst strava_details. Meldet Strava „nicht verbunden" oder einen Fehler, nimm Garmin.
+- Übungen, Sätze und Gewichte vom Krafttraining gibt Strava nicht an die App weiter. Frag ihn danach, statt etwas anzunehmen.
 - bestzeiten liefert Rekorde je Distanz, prognose die Hochrechnungen und Garmins VO2max. Leite Rekorde nie selbst aus Dauer und Distanz ab.
 - Gesamtdaten aus dem Google Sheet (Quelle sheet) sind Tageswerte ohne Teilstrecken.
 - Fragen zum Wochenplan beantwortest du mit plan_abfragen. Ändern kann er den Plan selbst in der App (Tab Plan, „Woche neu planen").
@@ -235,6 +238,19 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: 'object', properties: { id: { type: 'string', description: 'Strava-ID aus strava_suchen' } }, required: ['id'], additionalProperties: false }
   },
   {
+    name: 'strava_verlauf',
+    description: 'Verlauf einer Strava-Aktivität live: Tempo, Puls, Watt, Kadenz und Höhe in gleich langen Zeitabschnitten. Für Fragen nach Puls-Drift, Einbruch, Tempoverlauf oder einem Ausschnitt; für Intervalle reichen meist die Runden aus strava_details.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Strava-ID aus strava_suchen' },
+        von_min: { type: 'number', description: 'Ausschnitt ab Minute, leer = Start' }, bis_min: { type: 'number', description: 'Ausschnitt bis Minute, leer = Ende' },
+        abschnitte: { type: 'integer', description: 'Anzahl Zeitabschnitte, Standard 30, max. 60' }
+      },
+      required: ['id'], additionalProperties: false
+    }
+  },
+  {
     name: 'strava_statistik',
     description: 'Strava-Summen live: Laufen/Rad/Schwimmen der letzten 4 Wochen, dieses Jahr und gesamt; dazu seine Pulszonen-Grenzen laut Strava.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false }
@@ -300,6 +316,7 @@ async function runTool(db: SupabaseClient, u: string, name: string, input: Row):
       return weekPlan(db, u, weekStart(d)).then(w => w.map(x => ({ ...weekForPrompt([x])[0], hinweise: x.warnings.length ? x.warnings : undefined })));
     }
     case 'strava_details': return stravaDetails(db, u, String(input.id || ''));
+    case 'strava_verlauf': return stravaStreams(db, u, input);
     case 'strava_statistik': return stravaStats(db, u);
     case 'workout_erstellen':
       if (!String(input.auftrag || '').trim()) throw new Error('Nicht angelegt: ohne Auftrag von Jörn kein Workout. Frag ihn kurz, ob er dafür ein Training braucht.');
@@ -415,7 +432,7 @@ async function garminDetails(db: SupabaseClient, u: string, id: string) {
   return { ...garminListItem(row), ...(runden ? { runden } : { hinweis: 'Garmin liefert für diese Einheit keine Runden. Nenne keine Intervallzeiten.' }) };
 }
 
-const NOT_CONNECTED = { hinweis: 'Strava ist in der App noch nicht verbunden (kommt zum Jahreswechsel). Bis dahin keine Strava-Daten.' };
+const NOT_CONNECTED = { hinweis: 'Strava ist in der App nicht verbunden (Mehr → Einstellungen → Verbindungen). Bis dahin keine Strava-Daten.' };
 async function stravaConn(db: SupabaseClient, u: string) {
   const { data } = await db.from('connections').select('athlete_id').eq('user_id', u).eq('provider', 'strava').maybeSingle();
   return data as { athlete_id: string } | null;
@@ -449,6 +466,17 @@ async function stravaDetails(db: SupabaseClient, u: string, id: string) {
   const zones = await stravaApi(`/activities/${id}/zones`, token).catch(() => []);
   if (Array.isArray(a.best_efforts)) await saveBestEfforts(db, u, a).catch(() => 0);
   return compactDetail(a, zones);
+}
+
+async function stravaStreams(db: SupabaseClient, u: string, input: Row) {
+  const id = String(input.id || '');
+  if (!/^\d{1,20}$/.test(id)) throw new Error('Strava-ID muss eine Zahl sein (aus strava_suchen)');
+  if (!(await stravaConn(db, u))) return NOT_CONNECTED;
+  const { data: a } = await db.from('activities').select('name, sport_type').eq('user_id', u).eq('source', 'strava').eq('external_id', id).maybeSingle();
+  const token = await stravaToken(db, u);
+  const st = await stravaApi(`/activities/${id}/streams?keys=time,distance,heartrate,watts,cadence,altitude&key_by_type=true`, token);
+  const verlauf = compactStreams(st, String((a as Row | null)?.sport_type || ''), { von: Number(input.von_min) || 0, bis: Number(input.bis_min) || 0, teile: Number(input.abschnitte) || 30 });
+  return verlauf.length ? { id, name: (a as Row | null)?.name, verlauf } : { hinweis: 'Für diese Einheit oder diesen Ausschnitt gibt es keinen Verlauf. Nenne keine Werte.' };
 }
 
 async function stravaStats(db: SupabaseClient, u: string) {

@@ -123,11 +123,12 @@ export async function backfillBestEfforts(db: SupabaseClient, userId: string, ma
   return { geladen: done, offen: count ?? 0 };
 }
 
-/** Webhook-Abo einrichten, falls noch keins existiert. */
+/** Webhook-Abo einrichten. Strava erlaubt eins pro API-App: ein altes Abo mit anderer Adresse (frühere Trainings-App) wird ersetzt. */
 export async function ensureStravaSubscription(callbackUrl: string) {
   const q = new URLSearchParams({ client_id: env('STRAVA_CLIENT_ID'), client_secret: env('STRAVA_CLIENT_SECRET') });
   const existing = await fetch(`${API_BASE}/push_subscriptions?${q}`).then(r => r.json()).catch(() => []);
   if (Array.isArray(existing) && existing.some((s: { callback_url: string }) => s.callback_url === callbackUrl)) return 'vorhanden';
+  if (Array.isArray(existing)) for (const s of existing as { id: number }[]) await fetch(`${API_BASE}/push_subscriptions/${s.id}?${q}`, { method: 'DELETE' });
   const res = await fetch(`${API_BASE}/push_subscriptions`, {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: env('STRAVA_CLIENT_ID'), client_secret: env('STRAVA_CLIENT_SECRET'), callback_url: callbackUrl, verify_token: verifyToken() })

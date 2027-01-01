@@ -44,7 +44,7 @@ export async function render(el, rerender) {
       <h2>Verbindungen</h2>
       <ul class="list">${connRow('strava', 'Strava')}${connRow('whoop', 'WHOOP')}${garminRow}${backupRow}</ul>
       ${conns.length || gs?.garmin?.eingerichtet ? `<div class="row" style="margin-top:10px;gap:8px"><button class="btn" data-sync style="flex:1">Jetzt synchronisieren</button><button class="btn ghost" data-hist style="flex:1">Verlauf importieren</button></div>
-        <p class="small muted" data-histinfo style="margin:6px 0 0">Verlauf: holt alles ab 1.1.${new Date().getFullYear() - 1} Monat für Monat. Kann ein paar Minuten dauern, App dabei offen lassen.</p>` : ''}
+        <p class="small muted" data-histinfo style="margin:6px 0 0">Verlauf: holt alles ab 1.1.2025 Monat für Monat. Kann ein paar Minuten dauern, App dabei offen lassen.</p>` : ''}
       ${logs.length ? `<details style="margin-top:10px"><summary class="muted small">Protokoll</summary><ul class="list small">${logs.map(l => `<li><span class="main"><div>${esc(LOGNAME[l.kind] || l.kind)}${l.status === 'error' ? ' <span class="error">Fehler</span>' : ''}</div>
         <div class="m">${fmtTs(l.created_at)}${l.detail ? ' · ' + esc(l.status === 'error' ? l.detail.message || '' : Object.entries(l.detail).map(([k, v]) => `${k} ${v}`).join(', ')) : ''}</div></span></li>`).join('')}</ul></details>` : ''}
     </section>
@@ -59,7 +59,7 @@ export async function render(el, rerender) {
       <p class="muted small">${db.state.mode === 'demo' ? 'Demo-Modus: synthetische Daten, nichts wird gespeichert.' : 'Angemeldet als ' + esc(db.state.user?.email || '')}</p>
       <button class="btn ghost block" data-out>${db.state.mode === 'demo' ? (db.isConfigured() ? 'Demo verlassen' : 'Demo (Supabase noch nicht eingerichtet)') : 'Abmelden'}</button>
     </section>
-    <p class="muted small" style="text-align:center">Fitness · Version 0.24</p>`;
+    <p class="muted small" style="text-align:center">Fitness · Version 0.25</p>`;
   const busy = (b, txt) => { b.disabled = true; b.textContent = txt; };
   // Ladekreis → Haken; bei Fehler wackelt der Button
   const press = (b, fn, after = rerender) => async () => {
